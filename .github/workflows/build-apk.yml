@@ -68,8 +68,8 @@ jobs:
 
           g = Path('app/build.gradle.kts')
           t = g.read_text()
-          t = re.sub(r'versionCode\s*=\s*\d+', 'versionCode = 31', t)
-          t = re.sub(r'versionName\s*=\s*"[^"]+"', 'versionName = "2.3.4"', t)
+          t = re.sub(r'versionCode\s*=\s*\d+', 'versionCode = 32', t)
+          t = re.sub(r'versionName\s*=\s*"[^"]+"', 'versionName = "2.3.5"', t)
           g.write_text(t)
           PY
 
@@ -79,6 +79,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DeskDock-2.3.4
+          name: DeskDock-2.3.5
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
