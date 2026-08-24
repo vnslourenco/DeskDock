@@ -31,7 +31,27 @@ class DockView(context: Context): View(context) {
         txt(c,dm,145*X,154*S,20*S,GRAY,true,true)
         weather?.let{v->drawWeatherIcon(c,82*X,212*S,39*S,v.weatherCode);txt(c,"${v.temperatureC}°",155*X,227*S,48*S);txt(c,"Sens. ${v.feelsLikeC}°",95*X,287*S,19*S);txt(c,condition(v.weatherCode),86*X,313*S,19*S);txt(c,"${v.todayMinC}°",118*X,370*S,24*S,BLUE,true);txt(c,"Mín. hoje",96*X,397*S,18*S);txt(c,"${v.todayMaxC}°",118*X,451*S,24*S,Color.RED,true);txt(c,"Máx. hoje",95*X,479*S,18*S);txt(c,"${v.humidityPercent?:0}%",113*X,534*S,24*S,Color.rgb(126,194,235),true);txt(c,"Umidade",96*X,562*S,18*S)}}
     private fun drawCenter(c:Canvas,X:Float,S:Float){val v=weather?:return;txt(c,"Próximas Horas",620*X,51*S,25*S,Color.WHITE,true,true);v.hourly.take(5).forEachIndexed{i,a->val cx=(347+i*121)*X;drawWeatherIcon(c,cx,88*S,20*S,a.weatherCode);txt(c,a.hour,cx+24*X,98*S,21*S,Color.WHITE,true);txt(c,"${a.temperatureC}°",cx+25*X,130*S,21*S)};rule(c,341*X,153*S,899*X,153*S,3*S);txt(c,"Próximos Dias",620*X,188*S,25*S,Color.WHITE,true,true);v.nextDays.take(3).forEachIndexed{i,d->val cx=(405+i*190)*X;drawWeatherIcon(c,cx-45*X,239*S,20*S,d.weatherCode);txt(c,d.dayLabel.uppercase(Locale("pt","BR")),cx,232*S,24*S,Color.WHITE,true);txt(c,"${d.maxC}° / ${d.minC}°",cx-23*X,267*S,22*S);txt(c,"${d.rainChance}% chuva",cx-15*X,287*S,16*S,BLUE)};rule(c,341*X,307*S,899*X,307*S,3*S);txt(c,"Próximo Compromisso",620*X,350*S,25*S,Color.WHITE,true,true);drawEvents(c,X,S)}
-    private fun drawEvents(c:Canvas,X:Float,S:Float){val list=events.filter{it.endMillis>now}.take(5);if(list.isEmpty()){txt(c,if(permission)"Sem mais compromissos hoje" else "Permita acesso ao calendário",317*X,401*S,22*S,GRAY);return};val rowH=36f; val top=369f; val left=306f; val right=932f;list.forEachIndexed{i,e->val yTop=(top+i*rowH)*S; val yBase=(top+25+i*rowH)*S; val active=i==0; val count=if(active)countdown(e) else null;p.color=if(active)Color.rgb(7,45,107) else Color.rgb(23,86,135);c.drawRect(left*X,yTop,right*X,(top+(i+1)*rowH-2)*S,p);p.color=if(active)Color.rgb(58,190,255) else Color.rgb(112,190,235);c.drawRect(left*X,yTop,(left+5)*X,(top+(i+1)*rowH-2)*S,p);txt(c,eventTime(e),317*X,yBase,19*S,Color.WHITE,true);val titleX=412*X; val maxW=(right-412-8)*X; val title=fitText(e.title,maxW,19*S);txt(c,title,titleX,yBase,19*S,Color.WHITE);if(count!=null)txt(c,count,317*X,yBase+20*S,16*S,Color.rgb(117,202,255))}}
+    private fun drawEvents(c:Canvas,X:Float,S:Float){
+        val list=events.filter{it.endMillis>now}.take(5)
+        if(list.isEmpty()){txt(c,if(permission)"Sem mais compromissos hoje" else "Permita acesso ao calendário",317*X,401*S,22*S,GRAY);return}
+        val left=306f; val right=932f; var yTop=369f
+        list.forEachIndexed{i,e->
+            val active=i==0
+            val count=if(active)countdown(e) else null
+            val rowH=if(active && count!=null)54f else 36f
+            val yBottom=yTop+rowH-2f
+            p.color=if(active)Color.rgb(7,45,107) else Color.rgb(23,86,135)
+            c.drawRect(left*X,yTop*S,right*X,yBottom*S,p)
+            p.color=if(active)Color.rgb(58,190,255) else Color.rgb(112,190,235)
+            c.drawRect(left*X,yTop*S,(left+5)*X,yBottom*S,p)
+            val mainBase=yTop+24f
+            txt(c,eventTime(e),317*X,mainBase*S,19*S,Color.WHITE,true)
+            val titleX=412*X; val maxW=(right-412-8)*X; val title=fitText(e.title,maxW,19*S)
+            txt(c,title,titleX,mainBase*S,19*S,Color.WHITE)
+            if(count!=null)txt(c,count,317*X,(yTop+46f)*S,16*S,Color.rgb(117,202,255))
+            yTop += rowH
+        }
+    }
     private fun drawRight(c:Canvas,X:Float,S:Float){val bp=battery.percent.coerceIn(0,100);txt(c,"${bp}%",1043*X,24*S,15*S,Color.WHITE,true);val br=RectF(1100*X,8*S,1144*X,27*S);line.style=Paint.Style.STROKE;line.strokeWidth=1.5f*S;line.color=Color.WHITE;c.drawRoundRect(br,3*S,3*S,line);c.drawRect(1144*X,13*S,1148*X,22*S,line);p.style=Paint.Style.FILL;p.color=if(bp<=20)Color.RED else Color.rgb(0,166,222);val fillW=(40f*bp/100f)*X;if(fillW>0)c.drawRoundRect(RectF(1102*X,10*S,1102*X+fillW,25*S),2*S,2*S,p);val r=RectF(975*X,32*S,1190*X,293*S);p.color=Color.rgb(5,43,113);c.drawRoundRect(r,38*S,38*S,p);drawCamera(c,1082*X,111*S,42*S);txt(c,"Mostrar",1082*X,205*S,25*S,Color.WHITE,true,true);txt(c,"Câmera Rua",1082*X,237*S,25*S,Color.WHITE,true,true);weather?.let{v->val aq=v.airQualityIndex?:0;val ac=if(aq>100)Color.RED else Color.rgb(70,205,105);p.color=ac;c.drawCircle(1033*X,344*S,11*S,p);txt(c,if(aq>100)"Ar ruim" else "Ar bom",1055*X,353*S,24*S,ac,true);txt(c,"Nascer do Sol",1082*X,410*S,24*S,Color.YELLOW,true,true);txt(c,v.sunrise?:"--:--",1082*X,438*S,19*S,Color.WHITE,true,true);txt(c,"Pôr do Sol",1082*X,492*S,24*S,Color.rgb(53,154,221),true,true);txt(c,v.sunset?:"--:--",1082*X,520*S,19*S,Color.WHITE,true,true)}}
     private fun drawCamera(c:Canvas,x:Float,y:Float,r:Float){line.color=Color.WHITE;line.strokeWidth=4f;line.style=Paint.Style.STROKE;val rr=RectF(x-r,y-r*.55f,x+r,y+r*.55f);c.drawRoundRect(rr,8f,8f,line);c.drawCircle(x,y,r*.38f,line);c.drawRect(x-r*.32f,y-r*.72f,x+r*.15f,y-r*.55f,line);line.style=Paint.Style.FILL}
     private fun drawWeatherIcon(c:Canvas,x:Float,y:Float,r:Float,code:Int){if(code==0){sun(c,x,y,r);return};if(code>=51){cloud(c,x,y,r,Color.WHITE);line.color=Color.WHITE;line.strokeWidth=2.5f;for(i in -1..1)c.drawLine(x+i*r*.45f,y+r*.65f,x+i*r*.45f-r*.13f,y+r*1.05f,line);return};sun(c,x-r*.42f,y-r*.25f,r*.55f);cloud(c,x+r*.15f,y+r*.18f,r*.82f,Color.WHITE)}
