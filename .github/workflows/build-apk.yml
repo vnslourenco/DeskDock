@@ -55,27 +55,14 @@ jobs:
 
           p = Path('app/src/main/java/com/deskdock/app/MainActivity.kt')
           s = p.read_text()
-
-          # Preserve existing fullscreen camera behavior from the current release.
           s = re.sub(r'\s*handler\.postDelayed\(forecastSwitch, prefs\.getInt\("hourly_seconds",60\)\.coerceIn\(10,300\)\*1000L\)', '', s)
-          s = re.sub(r'private fun positionCameraOverlay\(\)\{.*?\n    \}', '''private fun positionCameraOverlay(){
-              if(root.width<=0||root.height<=0)return
-              cameraFrame.layoutParams=FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT).apply{leftMargin=0;topMargin=0}
-              cameraFrame.requestLayout()
-          }''', s, count=1, flags=re.S)
+          s = re.sub(r'private fun positionCameraOverlay\(\)\{.*?\n    \}', 'private fun positionCameraOverlay(){\n        if(root.width<=0||root.height<=0)return\n        cameraFrame.layoutParams=FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT).apply{leftMargin=0;topMargin=0}\n        cameraFrame.requestLayout()\n    }', s, count=1, flags=re.S)
           s = s.replace('handler.postDelayed(cameraAutoOff,prefs.getInt("camera_seconds",30).coerceIn(10,300)*1000L)', 'handler.postDelayed(cameraAutoOff,30_000L)')
           s = s.replace('cameraFrame.visibility=View.VISIBLE;cameraFrame.alpha=0f;cameraFrame.animate().alpha(1f).setDuration(250).start()', 'cameraFrame.visibility=View.VISIBLE;cameraFrame.alpha=1f;positionCameraOverlay()')
           s = s.replace('cameraFrame.animate().alpha(0f).setDuration(180).withEndAction{showCameraIdle()}.start()', 'showCameraIdle()')
 
-          # Refresh only the Android calendar once per minute while DeskDock is open.
-          marker = '''    private val cameraAutoOff = Runnable { if (cameraActive) stopCamera(true) }'''
-          calendar_runnable = '''    private val calendarRefresh = object : Runnable {
-        override fun run() {
-            refreshCalendar()
-            handler.postDelayed(this, 60_000L)
-        }
-    }
-'''
+          marker = '    private val cameraAutoOff = Runnable { if (cameraActive) stopCamera(true) }'
+          calendar_runnable = '    private val calendarRefresh = object : Runnable {\n        override fun run() {\n            refreshCalendar()\n            handler.postDelayed(this, 60_000L)\n        }\n    }\n'
           if 'private val calendarRefresh = object : Runnable' not in s:
               if marker not in s:
                   raise SystemExit('cameraAutoOff marker not found')
