@@ -34,7 +34,7 @@ object DockAutomation {
     }
     fun scheduleWake(c:Context) {
         val s=DockSettings.read(prefs(c));val now=ZonedDateTime.now()
-        val next=if(s.wake) WorkSchedule.nextStart(now,s.start,s.end,s.weekendsOff,s.holidaysOff,s.spHolidays)?.toInstant()?.toEpochMilli() else null
+        val next=if(s.wake && !HealthMonitor.safeMode(c)) WorkSchedule.nextStart(now,s.start,s.end,s.weekendsOff,s.holidaysOff,s.spHolidays)?.toInstant()?.toEpochMilli() else null
         schedule(c,WAKE,next)
     }
     fun scheduleTimer(c:Context,deadline:Long?)=schedule(c,TIMER,deadline)
@@ -83,7 +83,7 @@ class DockAlarmReceiver:BroadcastReceiver() {
             DockAutomation.TIMER -> DockAutomation.finishTimer(context)
             DockAutomation.WAKE -> {
                 val s=DockSettings.read(DockAutomation.prefs(context))
-                if(s.wake && s.working(ZonedDateTime.now())) {DockAutomation.wakeDisplay(context);DockAutomation.openOrNotify(context,"Início do expediente")}
+                if(s.wake && !HealthMonitor.safeMode(context) && s.working(ZonedDateTime.now())) {DockAutomation.wakeDisplay(context);DockAutomation.openOrNotify(context,"Início do expediente")}
                 DockAutomation.scheduleWake(context)
             }
             Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_TIME_CHANGED,Intent.ACTION_TIMEZONE_CHANGED,Intent.ACTION_MY_PACKAGE_REPLACED -> {
@@ -91,7 +91,7 @@ class DockAlarmReceiver:BroadcastReceiver() {
                 DockAutomation.scheduleWake(context)
                 val end=p.getLong("timer_end",0)
                 if(end>System.currentTimeMillis()) DockAutomation.scheduleTimer(context,end) else DockAutomation.finishTimer(context)
-                if(intent.action==Intent.ACTION_BOOT_COMPLETED && s.boot && (!s.sleep || s.working(ZonedDateTime.now()))) DockAutomation.openOrNotify(context,"DeskDock iniciado")
+                if(intent.action==Intent.ACTION_BOOT_COMPLETED && s.boot && !HealthMonitor.safeMode(context) && (!s.sleep || s.working(ZonedDateTime.now()))) DockAutomation.openOrNotify(context,"DeskDock iniciado")
             }
         }
     }

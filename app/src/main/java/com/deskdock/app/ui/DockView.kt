@@ -54,7 +54,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private val modules=mutableMapOf<DockModule,ModuleCache>()
     private var restKey:List<Any?>?=null
     private var layoutSignature: PlacementSignature? = null
-    private data class PlacementSignature(val order: List<DockModule>, val right: Set<DockModule>, val weather: Boolean, val agenda: Boolean, val mode: DashboardMode)
+    private data class PlacementSignature(val order: List<DockModule>, val right: Set<DockModule>, val enabled:Set<DockModule>, val mode: DashboardMode)
     private var foreground = Color.rgb(236,239,244)
     private var muted = Color.rgb(153,164,180)
     private var panel = Color.rgb(16,22,30)
@@ -169,7 +169,7 @@ class DockView(context: Context) : FrameLayout(context) {
         }
         val enabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER) }
         val placement = DashboardLayout.place(prefs.order,prefs.rightModules,enabled)
-        val signature = PlacementSignature(prefs.order,prefs.rightModules,prefs.weather,prefs.agenda,newMode)
+        val signature = PlacementSignature(prefs.order,prefs.rightModules,enabled,newMode)
         val changed = layoutSignature != signature
         layoutSignature = signature
         val oldLeft = if(changed) 0 else leftScroll.scrollY
@@ -209,9 +209,9 @@ class DockView(context: Context) : FrameLayout(context) {
             val common=listOf(prefs,foreground,muted,panel,accent)
             val data:List<Any?> = when(module){
                 DockModule.CLOCK -> listOf(s.now/60_000,focused)
-                DockModule.WEATHER -> listOf(current.weather,current.weatherStatus,current.location,s.now/60_000)
+                DockModule.WEATHER -> listOf(current.weather,current.weatherStatus,current.location,current.weather?.let{s.now-it.updatedAtMillis>45*60_000L},current.weather?.let{ExtraLogic.heavyRain(it.hourly,s.now)})
                 DockModule.FORECAST -> listOf(current.weather,dailyPage)
-                DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar,current.calendarSource,validDate,focused,s.now/60_000)
+                DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar.loading,current.calendar.error,current.calendar.updated!=null,if(current.calendar.error!=null)current.calendar.updated else null,current.calendarSource,validDate,focused,s.now/60_000)
                 DockModule.FX -> listOf(current.exchange,current.exchangeStatus,current.exchange?.let{s.now-it.sourceMillis>30*60_000L})
                 DockModule.TIMER -> emptyList()
             }

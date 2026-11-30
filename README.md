@@ -19,3 +19,5 @@ Optional user-approved display-over-other-apps permission enables background das
 
 ## 3.6
 Persistent signing requires owner-provided Actions secrets (SIGNING.md). Settings-only backup excludes camera credentials, timer state and privileged automation. Camera vault uses Android Keystore AES/GCM. Crash history omits messages and credentials; repeated crashes activate recovery mode on next opening.
+
+PC browser configuration: start an explicit 10-minute session on a trusted Wi-Fi LAN, type the 8-digit pairing code, edit only whitelisted display settings, then confirm changes physically on the phone. HTTP is not encrypted; no camera credentials, agenda content or privileged automation exposed. No Windows agent. GitHub Releases updater rejects mismatched package, version and signer, and requires Android installer confirmation. Device validation is pending.

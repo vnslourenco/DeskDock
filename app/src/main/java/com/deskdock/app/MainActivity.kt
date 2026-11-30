@@ -440,7 +440,7 @@ class MainActivity : Activity() {
         }catch(e:Exception){HealthMonitor.record(this,"Configuração local",e);AlertDialog.Builder(this).setTitle("Configuração pelo computador").setMessage("Conecte o celular e o computador à mesma rede Wi-Fi privada. Não foi possível abrir a sessão.").setPositiveButton("Fechar",null).show()}
     }
     private fun maintenanceMenu(){
-        val options=arrayOf("Exportar configurações (JSON)","Restaurar configurações (JSON)","Verificar atualização")
+        val options=arrayOf("Exportar layout e preferências (sem câmeras)","Restaurar layout e preferências","Verificar atualização")
         AlertDialog.Builder(this).setTitle("Backup e atualização").setItems(options){_,i->
             when(i){
                 0 -> startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"DeskDock-config.json"),61)
@@ -452,7 +452,7 @@ class MainActivity : Activity() {
     @Deprecated("Android 8 compatibility")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==63){if(packageManager.canRequestPackageInstalls())pendingUpdate?.let{installUpdate(it)};pendingUpdate=null;return}
+        if(requestCode==63){if(packageManager.canRequestPackageInstalls())pendingUpdate?.let{file->runCatching{installUpdate(file)}.onFailure{HealthMonitor.record(this,"Instalador",it)}};pendingUpdate=null;return}
         if(resultCode!=RESULT_OK)return
         val uri=data?.data ?: return
         if(requestCode==61){

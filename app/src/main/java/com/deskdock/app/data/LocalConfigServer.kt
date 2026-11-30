@@ -11,26 +11,28 @@ import java.util.Locale
 /** Explicit, short-lived local session. Non-sensitive settings only; every write needs phone approval. */
 class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPreferences,private val propose:(JSONObject)->Boolean):Closeable {
     private val server=ServerSocket().apply{reuseAddress=true;bind(InetSocketAddress(ip,0),4);soTimeout=1000}
-    private val token=ByteArray(16).also{SecureRandom().nextBytes(it)}.joinToString(""){String.format(Locale.ROOT,"%02x",it.toInt() and 255)}
+    private val token=String.format(Locale.ROOT,"%08d",SecureRandom().nextInt(100_000_000))
     val code=token
     val address="http://"+ip.hostAddress+":"+server.localPort
     private val host=ip.hostAddress+":"+server.localPort
     @Volatile private var active=true
+    @Volatile private var currentSocket:Socket?=null
     private val expires=SystemClock.elapsedRealtime()+10*60_000
     private var attempts=0
     private val worker=Thread({
         try{
             while(active && SystemClock.elapsedRealtime()<expires){
-                try{server.accept().use{socket->if(socket.inetAddress.isSiteLocalAddress && active)handle(socket)}}
+                try{server.accept().use{socket->currentSocket=socket;try{if(socket.inetAddress.isSiteLocalAddress && isActive())handle(socket)}finally{currentSocket=null}}}
                 catch(_:SocketTimeoutException){}catch(_:IOException){}
             }
         }finally{close()}
     },"DeskDock-local-config").apply{isDaemon=true;start()}
-    override fun close(){active=false;runCatching{server.close()}}
+    override fun close(){active=false;runCatching{server.close()};runCatching{currentSocket?.close()}}
     fun isActive()=active && SystemClock.elapsedRealtime()<expires
     private fun readLine(input:InputStream,max:Int=4096):String {
         val buffer=ByteArrayOutputStream()
-        while(buffer.size()<max){val ch=input.read();if(ch<0)throw EOFException();if(ch==10)return buffer.toString("UTF-8").trimEnd('\r');buffer.write(ch)}
+        val deadline=SystemClock.elapsedRealtime()+4000L
+        while(buffer.size()<max){if(!isActive() || SystemClock.elapsedRealtime()>deadline)throw IOException("Expired");val ch=input.read();if(ch<0)throw EOFException();if(ch==10)return buffer.toString("UTF-8").trimEnd('\r');buffer.write(ch)}
         throw IOException("Request line too long")
     }
     private fun html(s:String)=s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;")
@@ -66,18 +68,19 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
             val request=readLine(input).split(" ");require(request.size==3)
             val headers=mutableMapOf<String,String>()
             var total=0
-            while(true){val line=readLine(input);if(line.isEmpty())break;total+=line.length;require(total<8192);require(line.contains(":"));val key=line.substringBefore(":").lowercase(Locale.ROOT);require(!headers.containsKey(key));headers[key]=line.substringAfter(":").trim()}
+            val deadline=SystemClock.elapsedRealtime()+8000L
+            while(true){require(SystemClock.elapsedRealtime()<deadline && isActive());val line=readLine(input);if(line.isEmpty())break;total+=line.length;require(total<8192);require(line.contains(":"));val key=line.substringBefore(":").lowercase(Locale.ROOT);require(!headers.containsKey(key));headers[key]=line.substringAfter(":").trim()}
             if(headers["host"]!=host || headers.containsKey("transfer-encoding") || (headers["origin"]!=null && headers["origin"]!=address)){
                 response(socket,"403 Forbidden","Acesso local inválido.");return
             }
             if(request[0]=="GET" && request[1]=="/"){
-                response(socket,"200 OK","<p>Digite o código exibido no celular. Use apenas sua rede Wi-Fi de confiança.</p><form method='post' action='/login'><label>Código <input name='code' type='password' required autocomplete='off' maxlength='32'></label><button>Abrir configurações</button></form>");return
+                response(socket,"200 OK","<p>Digite o código exibido no celular. Use apenas sua rede Wi-Fi de confiança.</p><form method='post' action='/login'><label>Código <input name='code' type='password' required autocomplete='off' maxlength='8' inputmode='numeric'></label><button>Abrir configurações</button></form>");return
             }
             if(request[0]!="POST" || request[1] !in listOf("/login","/save")){response(socket,"404 Not Found","Página indisponível.");return}
             require(headers["content-type"]?.startsWith("application/x-www-form-urlencoded")==true)
             val length=headers["content-length"]?.toIntOrNull() ?: 0;require(length in 1..16384)
             val body=ByteArray(length);var offset=0
-            while(offset<length){val n=input.read(body,offset,length-offset);if(n<0)throw EOFException();offset+=n}
+            while(offset<length){require(SystemClock.elapsedRealtime()<deadline && isActive());val n=input.read(body,offset,length-offset);if(n<0)throw EOFException();offset+=n}
             val data=parse(body.toString(Charsets.UTF_8))
             if(!MessageDigest.isEqual(token.toByteArray(),data["code"].orEmpty().toByteArray())){
                 attempts++;response(socket,"403 Forbidden","Código incorreto.");if(attempts>=8)close();return

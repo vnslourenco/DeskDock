@@ -40,7 +40,7 @@ class UpdateRepository(private val c:Context){
     @Suppress("DEPRECATION")
     fun download(release:Release):File {
         val folder=File(c.cacheDir,"updates").apply{mkdirs()}
-        val file=File(folder,"update.apk");val tmp=File(folder,"download.tmp");tmp.delete()
+        val file=File(folder,"update.apk");val tmp=File(folder,"download.apk");tmp.delete()
         var conn:HttpURLConnection?=null
         try{
             var url=release.url
