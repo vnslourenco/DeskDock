@@ -44,6 +44,7 @@ import com.deskdock.app.data.DashboardController
 import com.deskdock.app.data.DockSettings
 import com.deskdock.app.data.CameraStore
 import com.deskdock.app.data.CameraConfig
+import com.deskdock.app.data.OnvifPtz
 import com.deskdock.app.data.DockAutomation
 import com.deskdock.app.data.RadarRepository
 import com.deskdock.app.model.DashboardState
@@ -67,6 +68,14 @@ class MainActivity : Activity() {
     private lateinit var controller: DashboardController
     private lateinit var dashboard: DockView
     private lateinit var camera: CameraSession
+    private lateinit var root:FrameLayout
+    private var mini:CameraSession?=null
+    private var miniAddress:String?=null
+    private var mosaic:LinearLayout?=null
+    private val mosaicPlayers=mutableListOf<CameraSession>()
+    private var pendingSnapshot:Bitmap?=null
+    private var cameraDialogOpen=false
+    private var ptzBusy=false
     private var uiScope: CoroutineScope? = null
     private var forecastJob: Job? = null
     private var rotationJob:Job?=null
@@ -102,10 +111,11 @@ class MainActivity : Activity() {
             onRadarRequested = { showRadar() }
             onTimerRequested = { timerMenu() }
             onHolidaysRequested = { holidayCalendar() }
-            onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false)}
+            onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false);syncMini()}
         }
         camera = CameraSession(this) { controller.camera(it) }
-        val root = FrameLayout(this).apply {
+        camera.onNotice={Toast.makeText(this,it,Toast.LENGTH_SHORT).show()};camera.onSnapshot={saveSnapshot(it)}
+        root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(dashboard, FrameLayout.LayoutParams(-1,-1))
             addView(camera, FrameLayout.LayoutParams(-1,-1))
@@ -134,7 +144,7 @@ class MainActivity : Activity() {
         refreshProductivity()
         s.launch{while(isActive){runCatching{notesStore.deliverDue();refreshProductivity()}.onFailure{HealthMonitor.record(this@MainActivity,"Lembretes",it)};delay(30_000L)}}
         s.launch { controller.state.collect { state ->
-            runCatching{dashboard.render(state,settings)}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
+            runCatching{dashboard.render(state,settings);syncMini()}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
             runCatching{brightness(state.now)}.onFailure{HealthMonitor.record(this@MainActivity,"Energia",it)}
             runCatching{checkAlerts(state)}.onFailure{HealthMonitor.record(this@MainActivity,"Alertas",it)}
         } }
@@ -148,17 +158,17 @@ class MainActivity : Activity() {
     override fun onPause() {
         closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
         uiScope?.cancel(); uiScope = null;
-        camera.stopSession(); forecastJob = null;rotationJob=null
+        stopMini();closeMosaic();camera.stopSession(); forecastJob = null;rotationJob=null
         information.stop()
         controller.stop()
         super.onPause()
     }
     override fun onDestroy() {
-        camera.stopSession(); super.onDestroy()
+        stopMini();closeMosaic();camera.dispose();pendingSnapshot?.recycle();pendingSnapshot=null;super.onDestroy()
     }
-    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus) enterImmersive() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus) enterImmersive();if(::dashboard.isInitialized && ::camera.isInitialized)syncMini() }
     @Deprecated("Legacy back handling for Android 8 compatibility")
-    override fun onBackPressed() { if(camera.isOpen()) camera.stopSession() else super.onBackPressed() }
+    override fun onBackPressed() { if(camera.isOpen()) camera.stopSession() else if(mosaic!=null)closeMosaic() else super.onBackPressed() }
     private fun brightness(now: Long) {
         val time=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
         val working=settings.working(time)
@@ -166,6 +176,7 @@ class MainActivity : Activity() {
         if(sleeping) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if(camera.isOpen()) camera.stopSession()
+            closeMosaic();stopMini()
             if(settings.forceLock && DockAutomation.adminEnabled(this)) {
                 val marker=time.toLocalDate().toString()+":"+settings.start+":"+settings.end
                 if(prefs.getString("last_auto_lock","")!=marker && hasWindowFocus()) {
@@ -191,22 +202,84 @@ class MainActivity : Activity() {
     }
     private fun applySettings() {
         settings = effectiveSettings()
-        dashboard.render(controller.state.value,settings,true)
+        dashboard.render(controller.state.value,settings,true);syncMini()
         if(!settings.shift) dashboard.shiftForBurnInProtection(false)
         brightness(System.currentTimeMillis()); restartForecast();restartRotation(); DockAutomation.scheduleWake(this)
         refreshProductivity();information.refreshAll();controller.refreshAll()
     }
     private fun loadCameras():List<CameraConfig>?=try{cameraStore.load()}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível acessar as câmeras. Dados preservados.",Toast.LENGTH_LONG).show();null}
     private fun saveCameras(list:List<CameraConfig>):Boolean=try{cameraStore.save(list);true}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível salvar as câmeras",Toast.LENGTH_LONG).show();false}
+    private fun stopMini(){
+        val old=mini;mini=null;miniAddress=null
+        old?.dispose();dashboard.cameraPreviewHost.removeAllViews()
+    }
+    private fun syncMini(){
+        val host=dashboard.cameraPreviewHost
+        if(uiScope==null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
+            if(mini!=null)stopMini();return
+        }
+        val config=runCatching{cameraStore.load().firstOrNull()}.getOrNull()
+        if(config==null){
+            if(host.childCount==0)host.addView(TextView(this).apply{text="Cadastrar câmera";gravity=Gravity.CENTER;setTextColor(Color.WHITE);setOnClickListener{editCamera(null)}},FrameLayout.LayoutParams(-1,-1))
+            return
+        }
+        val address=config.stream(true)
+        if(mini!=null && miniAddress==address)return
+        stopMini()
+        val player=CameraSession(this,true){_ -> }
+        mini=player;miniAddress=address
+        player.onExpand={openFull(config,false)}
+        host.addView(player,FrameLayout.LayoutParams(-1,-1))
+        host.addView(TextView(this).apply{text=config.name+" · ampliar";setTextColor(Color.WHITE);setBackgroundColor(Color.argb(180,15,20,30));setPadding(8,6,8,6);setOnClickListener{openFull(config,false)}},FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        player.open(address,settings.cameraSeconds,test=true)
+    }
+    private fun openFull(config:CameraConfig,sub:Boolean){
+        closeMosaic();stopMini()
+        var secondary=sub && config.secondary.isNotBlank()
+        camera.onStreamChange=if(config.secondary.isBlank())null else {{secondary=!secondary;camera.changeStream(config.stream(secondary));Toast.makeText(this,if(secondary)"Stream secundário" else "Stream principal",Toast.LENGTH_SHORT).show()}}
+        camera.onPtz=if(config.ptzEndpoint.isNotBlank() && config.profile.isNotBlank()){{ptzMenu(config)}}else null
+        camera.open(config.stream(secondary),settings.cameraSeconds,onClosed={if(uiScope!=null)dashboard.post{syncMini()}})
+    }
+    private fun closeMosaic(){
+        val old=mosaic ?: return
+        mosaic=null;mosaicPlayers.forEach{it.dispose()};mosaicPlayers.clear();root.removeView(old)
+    }
+    private fun showMosaic(configs:List<CameraConfig>){
+        if(configs.size<2)return
+        camera.stopSession();stopMini();closeMosaic()
+        val view=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.BLACK);elevation=25f}
+        val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        bar.addView(TextView(this).apply{text="Mosaico · dois streams";setTextColor(Color.WHITE);setPadding(12,8,8,8)},LinearLayout.LayoutParams(0,-2,1f))
+        bar.addView(Button(this).apply{text="Fechar";setOnClickListener{closeMosaic();syncMini()}})
+        val cells=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        view.addView(bar);view.addView(cells,LinearLayout.LayoutParams(-1,0,1f))
+        mosaic=view;root.addView(view,FrameLayout.LayoutParams(-1,-1))
+        configs.take(2).forEach{config->
+            val cell=FrameLayout(this)
+            val player=CameraSession(this,true){_ -> };mosaicPlayers.add(player)
+            player.onExpand={openFull(config,false)}
+            cell.addView(player,FrameLayout.LayoutParams(-1,-1))
+            cell.addView(TextView(this).apply{text=config.name;setTextColor(Color.WHITE);setBackgroundColor(Color.argb(180,16,22,30));setPadding(10,8,10,8);setOnClickListener{openFull(config,false)}},FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+            cells.addView(cell,LinearLayout.LayoutParams(0,-1,1f))
+            player.open(config.stream(true),settings.cameraSeconds,test=true)
+        }
+    }
     private fun openCamera() {
         val cameras=loadCameras() ?: return
-        when(cameras.size) {
-            0 -> editCamera(null)
-            1 -> camera.open(cameras[0].url,settings.cameraSeconds)
-            else -> AlertDialog.Builder(this).setTitle("Selecionar câmera").setItems(cameras.map{it.name}.toTypedArray()){_,index->
-                camera.open(cameras[index].url,settings.cameraSeconds)
+        if(cameras.isEmpty()){editCamera(null);return}
+        if(cameras.size==1){chooseStream(cameras[0]);return}
+        val entries=cameras.map{it.name}+if(cameras.size>=2)listOf("Mosaico (selecionar duas câmeras)") else emptyList()
+        AlertDialog.Builder(this).setTitle("Câmeras").setItems(entries.toTypedArray()){_,i->
+            if(i<cameras.size)chooseStream(cameras[i])
+            else AlertDialog.Builder(this).setTitle("Primeira câmera").setItems(cameras.map{it.name}.toTypedArray()){_,first->
+                val rest=cameras.filterIndexed{index,_->index!=first}
+                AlertDialog.Builder(this).setTitle("Segunda câmera").setItems(rest.map{it.name}.toTypedArray()){_,second->showMosaic(listOf(cameras[first],rest[second]))}.setNegativeButton("Cancelar",null).show()
             }.setNegativeButton("Cancelar",null).show()
-        }
+        }.setNegativeButton("Fechar",null).show()
+    }
+    private fun chooseStream(c:CameraConfig){
+        if(c.secondary.isBlank())openFull(c,false)
+        else AlertDialog.Builder(this).setTitle(c.name).setItems(arrayOf("Stream principal","Stream secundário")){_,i->openFull(c,i==1)}.setNegativeButton("Cancelar",null).show()
     }
     private fun cameraConfig() {
         val cameras=loadCameras() ?: return
@@ -218,34 +291,61 @@ class MainActivity : Activity() {
         val list=loadCameras()?.toMutableList() ?: return
         val old=index?.let{list.getOrNull(it)}
         val name=EditText(this).apply{hint="Nome (ex.: Rua)";setSingleLine();setText(old?.name.orEmpty())}
-        val url=EditText(this).apply{hint="rtsp://…"; inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI;setText(old?.url.orEmpty())}
-        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(name);addView(url)}
-        val testButton=Button(this).apply{text="Testar vídeo (LibVLC)"}
-        body.addView(testButton)
+        fun field(hintValue:String,value:String)=EditText(this).apply{hint=hintValue;setSingleLine();inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI;setText(value)}
+        val url=field("RTSP principal",old?.url.orEmpty())
+        val secondary=field("RTSP secundário (opcional)",old?.secondary.orEmpty())
+        val endpoint=field("PTZ ONVIF: http://IP/onvif/ptz_service (opcional)",old?.ptzEndpoint.orEmpty())
+        val profile=field("Identificador do perfil ONVIF (opcional)",old?.profile.orEmpty())
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(name);addView(url);addView(secondary)}
+        val testPrimary=Button(this).apply{text="Testar principal"}
+        val testSecondary=Button(this).apply{text="Testar secundário"}
+        body.addView(testPrimary);body.addView(testSecondary)
+        body.addView(TextView(this).apply{text="PTZ opcional: somente câmeras móveis ONVIF com RelativeMove. Use o endereço do serviço PTZ e o identificador do perfil da câmera; as credenciais RTSP são reutilizadas."})
+        body.addView(endpoint);body.addView(profile)
         val builder=AlertDialog.Builder(this).setTitle(if(old==null)"Adicionar câmera" else "Editar câmera")
-            .setMessage("O endereço e as credenciais ficam neste aparelho.").setView(body)
+            .setMessage("URLs e credenciais ficam criptografadas neste aparelho.").setView(ScrollView(this).apply{addView(body)})
             .setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
-        if(old!=null) builder.setNeutralButton("Excluir"){_,_->
-            AlertDialog.Builder(this).setTitle("Excluir "+old.name+"?").setPositiveButton("Excluir"){_,_->camera.stopSession();list.removeAt(index!!);saveCameras(list)}.setNegativeButton("Cancelar",null).show()
-        }
+        if(old!=null)builder.setNeutralButton("Excluir"){_,_->AlertDialog.Builder(this).setTitle("Excluir "+old.name+"?").setPositiveButton("Excluir"){_,_->camera.stopSession();stopMini();list.removeAt(index!!);saveCameras(list);syncMini()}.setNegativeButton("Cancelar",null).show()}
         val dialog=builder.create()
-        testButton.setOnClickListener{
-            val u=url.text.toString().trim()
-            if(!CameraStore.valid(u)){url.error="Informe uma URL RTSP válida";return@setOnClickListener}
-            dialog.hide()
+        cameraDialogOpen=true;stopMini()
+        dialog.setOnDismissListener{cameraDialogOpen=false;syncMini()}
+        fun test(input:EditText){
+            val u=input.text.toString().trim()
+            if(!CameraStore.valid(u)){input.error="Informe uma URL RTSP válida";return}
+            dialog.hide();camera.onStreamChange=null;camera.onPtz=null
             camera.open(u,settings.cameraSeconds,test=true,onClosed={if(!isFinishing && !isDestroyed && uiScope!=null)dialog.show() else dialog.dismiss()})
         }
+        testPrimary.setOnClickListener{test(url)};testSecondary.setOnClickListener{test(secondary)}
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            val n=name.text.toString().trim();val u=url.text.toString().trim()
+            val n=name.text.toString().trim();val u=url.text.toString().trim();val sub=secondary.text.toString().trim();val ep=endpoint.text.toString().trim();val pr=profile.text.toString().trim()
             if(n.isBlank())name.error="Informe um nome"
             else if(!CameraStore.valid(u))url.error="Informe uma URL RTSP válida"
-            else {
-                val config=CameraConfig(n,u)
-                if(index==null)list.add(config) else list[index]=config
-                camera.stopSession();if(saveCameras(list))dialog.dismiss()
+            else if(sub.isNotBlank() && !CameraStore.valid(sub))secondary.error="URL RTSP inválida"
+            else if(ep.isNotBlank() && !OnvifPtz.valid(ep,u))endpoint.error="Use o IP privado da mesma câmera"
+            else if((ep.isBlank())!=(pr.isBlank()) || pr.length>256)profile.error="Informe o serviço e o perfil ONVIF juntos"
+            else{
+                val config=CameraConfig(n,u,sub,ep,pr)
+                if(index==null)list.add(config)else list[index]=config
+                camera.stopSession();stopMini();if(saveCameras(list))dialog.dismiss()
             }
         }}
         dialog.show()
+    }
+    private fun ptzMenu(config:CameraConfig){
+        val actions=arrayOf("↑ Inclinar para cima","↓ Inclinar para baixo","← Esquerda","→ Direita","Zoom +","Zoom −")
+        val moves=listOf(Triple(0.0,0.1,0.0),Triple(0.0,-0.1,0.0),Triple(-0.1,0.0,0.0),Triple(0.1,0.0,0.0),Triple(0.0,0.0,0.1),Triple(0.0,0.0,-0.1))
+        AlertDialog.Builder(this).setTitle("PTZ ONVIF · "+config.name).setItems(actions){_,i->
+            if(ptzBusy)return@setItems
+            val scope=uiScope ?: return@setItems;val m=moves[i];ptzBusy=true
+            scope.launch{try{withContext(Dispatchers.IO){OnvifPtz.move(config,m.first,m.second,m.third)};Toast.makeText(this@MainActivity,"Comando aceito pela câmera",Toast.LENGTH_SHORT).show()}
+                catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(this@MainActivity,"PTZ ONVIF",e);Toast.makeText(this@MainActivity,"PTZ indisponível: confira perfil, suporte e credenciais",Toast.LENGTH_LONG).show()}
+                finally{ptzBusy=false}}
+        }.setNegativeButton("Fechar",null).show()
+    }
+    private fun saveSnapshot(bitmap:Bitmap){
+        pendingSnapshot?.recycle();pendingSnapshot=bitmap
+        try{startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/jpeg").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"DeskDock-"+System.currentTimeMillis()+".jpg"),64)}
+        catch(e:Exception){pendingSnapshot?.recycle();pendingSnapshot=null;Toast.makeText(this,"Não foi possível abrir o seletor de arquivos",Toast.LENGTH_SHORT).show()}
     }
     private fun updateTimer() {
         val end=prefs.getLong("timer_end",0); val paused=prefs.getLong("timer_paused",0)
@@ -397,8 +497,8 @@ class MainActivity : Activity() {
                     number("Previsão horária (segundos)","hourly_seconds",60,10,300)
                     number("Previsão diária (segundos)","daily_seconds",30,10,300)
                 }
-                3 -> AlertDialog.Builder(this).setTitle("Câmera RTSP").setItems(arrayOf("Gerenciar câmeras","Tempo de exibição")) { _, item ->
-                    if(item == 0) cameraConfig() else form("Tempo de exibição") { number("Retorno ao painel (segundos)","camera_seconds",30,10,300) }
+                3 -> AlertDialog.Builder(this).setTitle("Câmera RTSP").setItems(arrayOf("Gerenciar câmeras","Tempo de exibição","Miniatura no painel")) { _, item ->
+                    when(item){0->cameraConfig();1->form("Tempo de exibição"){number("Retorno ao painel (segundos)","camera_seconds",30,10,300)};2->form("Miniatura"){check("Exibir primeira câmera no painel principal","camera_mini",false)}}
                 }.setNegativeButton("Fechar",null).show()
                 4 -> diagnostics()
                 5 -> layoutSettings()
@@ -440,14 +540,14 @@ class MainActivity : Activity() {
         rotationJob=uiScope?.launch{
             while(isActive){
                 delay(settings.rotateSeconds*1000L)
-                if(!hasWindowFocus() || camera.isOpen() || radarDialog?.isShowing==true || localServer!=null)continue
+                if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog?.isShowing==true || localServer!=null)continue
                 val state=controller.state.value
                 val now=System.currentTimeMillis()
                 val fresh=state.agendaDate==LocalDate.now().toString() && state.calendar.updated!=null && state.calendar.error==null
                 if(settings.agenda && ProductivityLogic.meetingPriority(state.events,now,fresh)){pageIndex=0;dashboard.setPage(0);continue}
                 val available=availablePages()
                 pageIndex=available[(available.indexOf(pageIndex)+1).coerceAtLeast(0)%available.size]
-                dashboard.setPage(pageIndex)
+                dashboard.setPage(pageIndex);syncMini()
             }
         }
     }
@@ -627,6 +727,7 @@ class MainActivity : Activity() {
     @Deprecated("Android 8 compatibility")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==64){val bitmap=pendingSnapshot;pendingSnapshot=null;if(bitmap!=null){try{if(resultCode==RESULT_OK){val uri=data?.data ?: error("Arquivo ausente");contentResolver.openOutputStream(uri)?.use{check(bitmap.compress(Bitmap.CompressFormat.JPEG,90,it))} ?: error("Arquivo indisponível");Toast.makeText(this,"Imagem salva",Toast.LENGTH_SHORT).show()}}catch(e:Exception){HealthMonitor.record(this,"Snapshot",e);Toast.makeText(this,"Falha ao salvar imagem",Toast.LENGTH_LONG).show()}finally{bitmap.recycle()}};return}
         if(requestCode==63){if(packageManager.canRequestPackageInstalls())pendingUpdate?.let{file->runCatching{installUpdate(file)}.onFailure{HealthMonitor.record(this,"Instalador",it)}};pendingUpdate=null;return}
         if(resultCode!=RESULT_OK)return
         val uri=data?.data ?: return

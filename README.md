@@ -39,3 +39,5 @@ Four directly selectable panels: main, productivity, network, news/football. New
 
 ## 3.8
 Corinthians is fixed; no token or login. ESPN website JSON endpoints are unofficial and may fail/change; scores and standings are unavailable rather than fabricated. G1 SP, G1 Mundo and ge default RSS feeds, round-robin sources with Corinthians headlines prioritized within each. Existing explicit feed overrides retained.
+
+Camera update: optional secondary URL, separate draft stream tests, single optional live mini in main dashboard, manually selected two-stream mosaic, mute, pinch zoom, JPEG through Android document picker and experimental ONVIF RelativeMove for explicitly configured same-camera private IPv4 endpoint and profile. HTTP permitted for LAN ONVIF only by app policy; WS-Security PasswordDigest uses RTSP credentials. No hardware verification. Miniature disabled by default; stops when not visible, in dialogs, mosaic or full-screen. Compact modes try hardware only to limit load. Existing debug signing remains until owner key is configured.
