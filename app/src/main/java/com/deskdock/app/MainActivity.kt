@@ -470,7 +470,7 @@ class MainActivity : Activity() {
             val adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_list_item_1,all.toMutableList());lv.adapter=adapter
             query.addTextChangedListener(object:android.text.TextWatcher{
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){adapter.clear();adapter.addAll(all.filter{it.replace('_',' ').contains(s.orEmpty(),true)});adapter.notifyDataSetChanged()}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){adapter.clear();adapter.addAll(all.filter{it.replace('_',' ').contains(s?.toString().orEmpty(),true)});adapter.notifyDataSetChanged()}
                 override fun afterTextChanged(s:android.text.Editable?){}
             })
             val view=LinearLayout(this@MainActivity).apply{orientation=LinearLayout.VERTICAL;addView(query);addView(lv,LinearLayout.LayoutParams(-1,0,1f))}
@@ -498,7 +498,7 @@ class MainActivity : Activity() {
         fun refreshDue(){dueLabel.text=if(due==0L)"Sem lembrete" else "Lembrete: "+Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}
         refreshDue()
         val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(text);addView(dueLabel)}
-        body.addView(Button(this).apply{text="Definir data e hora";setOnClickListener{
+        body.addView(Button(this).apply{this.text="Definir data e hora";setOnClickListener{
             val zone=ZoneId.systemDefault();val initial=if(due>0)Instant.ofEpochMilli(due).atZone(zone) else ZonedDateTime.now().plusHours(1)
             android.app.DatePickerDialog(this@MainActivity,{_,y,m,d->
                 android.app.TimePickerDialog(this@MainActivity,{_,h,min->
@@ -506,7 +506,7 @@ class MainActivity : Activity() {
                 },initial.hour,initial.minute,true).show()
             },initial.year,initial.monthValue-1,initial.dayOfMonth).show()
         }})
-        body.addView(Button(this).apply{text="Remover horário";setOnClickListener{due=0;refreshDue()}})
+        body.addView(Button(this).apply{this.text="Remover horário";setOnClickListener{due=0;refreshDue()}})
         val builder=AlertDialog.Builder(this).setTitle(if(old==null)"Nova anotação" else "Editar anotação").setView(ScrollView(this).apply{addView(body)}).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
         if(old!=null)builder.setNeutralButton("Excluir"){_,_->AlertDialog.Builder(this).setTitle("Excluir anotação?").setPositiveButton("Excluir"){_,_->notesStore.save(notesStore.load().filterNot{it.id==old.id});refreshProductivity()}.setNegativeButton("Cancelar",null).show()}
         val dialog=builder.create()
