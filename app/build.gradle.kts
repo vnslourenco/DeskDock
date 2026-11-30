@@ -11,8 +11,8 @@ android {
         applicationId = "com.deskdock.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "3.7"
+        versionCode = 40
+        versionName = "3.7.1"
     }
 
     buildTypes {

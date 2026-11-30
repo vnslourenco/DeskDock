@@ -373,7 +373,7 @@ class MainActivity : Activity() {
                     number("Fim do expediente (0–23)","work_end",18,0,23)
                     number("Brilho de dia (%)","day_brightness",65,5,100)
                     number("Brilho fora do expediente (%)","night_brightness",15,1,100)
-                    choice("Cor de destaque","accent",arrayOf("Verde água","Azul","Âmbar","Lavanda","Coral","Monocromático"))
+                    choice("Cor de destaque","accent",arrayOf("Azul aço","Azul vivo","Âmbar","Lavanda","Coral","Monocromático"))
                     choice("Tema dos painéis","surface_theme",arrayOf("Grafite azulado","Neutro","Meia-noite"))
                     check("Animações suaves","animations",true)
                 }
@@ -627,7 +627,7 @@ class MainActivity : Activity() {
             // Keep the session while this dialog stays open; it closes on background or timeout.
             d.setOnDismissListener{if(localServer===server)closeLocalConfig()};localDialog=d;d.show();d.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
             uiScope?.launch{delay(10*60_000L);if(localServer===server)closeLocalConfig()}
-        }catch(e:Exception){HealthMonitor.record(this,"Configuração local",e);AlertDialog.Builder(this).setTitle("Configuração pelo computador").setMessage("Conecte o celular e o computador à mesma rede Wi-Fi privada. Não foi possível abrir a sessão.").setPositiveButton("Fechar",null).show()}
+        }catch(e:Exception){HealthMonitor.record(this,"Configuração local",e);AlertDialog.Builder(this).setTitle("Configuração pelo computador").setMessage("Não foi possível abrir a sessão na porta fixa 8765. Verifique a rede Wi-Fi e encerre outras sessões. Se a porta estiver ocupada, o DeskDock não escolherá outra automaticamente.").setPositiveButton("Fechar",null).show()}
     }
     private fun maintenanceMenu(){
         val options=arrayOf("Exportar layout e preferências (sem câmeras)","Restaurar layout e preferências","Verificar atualização")

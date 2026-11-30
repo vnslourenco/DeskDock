@@ -78,7 +78,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private var foreground = Color.rgb(236,239,244)
     private var muted = Color.rgb(153,164,180)
     private var panel = Color.rgb(16,22,30)
-    private var accent = Color.rgb(110,213,190)
+    private var accent = Color.rgb(148,180,220)
     private val compact get() = resources.configuration.screenHeightDp < 410
     private val scale get() = if (compact) 0.83f else 1f
     private fun dp(v: Int) = (v * resources.displayMetrics.density + .5f).toInt()
@@ -145,7 +145,7 @@ class DockView(context: Context) : FrameLayout(context) {
         if (!night) panel = when(prefs.theme) { 1 -> Color.rgb(21,21,23); 2 -> Color.rgb(12,15,20); else -> panel }
         accent = when (prefs.accent) {
             1 -> Color.rgb(118,176,247); 2 -> Color.rgb(229,179,113); 3 -> Color.rgb(193,169,247)
-            4 -> Color.rgb(238,152,157); 5 -> Color.rgb(224,229,235); else -> Color.rgb(110,213,190)
+            4 -> Color.rgb(238,152,157); 5 -> Color.rgb(224,229,235); else -> Color.rgb(148,180,220)
         }
         val validDate = s.agendaDate == time.toLocalDate().toString()
         val current = if(validDate) s else s.copy(events = emptyList(), tomorrowEvents = emptyList())
@@ -460,7 +460,7 @@ class DockView(context: Context) : FrameLayout(context) {
         val events = Agenda.visible(s.events,s.now)
         val active = Agenda.active(events,s.now)
         val next = Agenda.next(events,s.now)
-        val summary = card(parent,if (active.isNotEmpty()) Color.rgb(23,47,42) else panel)
+        val summary = card(parent,if (active.isNotEmpty()) Color.rgb(24,36,54) else panel)
         if (active.isNotEmpty()) {
             add(summary,heading(if (active.size == 1) "EM ANDAMENTO" else active.size.toString() + " REUNIÕES EM ANDAMENTO"))
             active.forEach { e ->

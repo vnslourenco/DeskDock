@@ -24,3 +24,6 @@ PC browser configuration: start an explicit 10-minute session on a trusted Wi-Fi
 
 ## 3.7
 Three dashboards with optional rotation and meeting priority; world clocks, local notes/reminders, work progress, Wi-Fi RSSI and periodic HTTPS network probe, RSS and optional football-data.org integration. No Windows agent. Football token is required; provider coverage/latency depends on account. New private note text, token, and feed URLs are not included in browser configuration or backups.
+
+## 3.7.1
+Browser setup listens on fixed TCP 8765 for each explicitly started Wi-Fi session. Robust bounded form parser handles ordinary Chromium headers and opaque origins with mandatory session code and phone confirmation. Error pages have actionable messages. Application theme uses blue/neutral/amber/lavender/coral, no green theme accents. External map/video imagery is not recolored.
