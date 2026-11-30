@@ -18,9 +18,10 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
         try{socket.reuseAddress=true;socket.bind(InetSocketAddress(ip,LocalConfigHttp.PORT),8);socket.soTimeout=1000}
         catch(e:IOException){runCatching{socket.close()};throw e}
     }
-    private val token=String.format(Locale.ROOT,"%08d",SecureRandom().nextInt(100_000_000))
+    private val pin=String.format(Locale.ROOT,"%04d",SecureRandom().nextInt(10_000))
+    private val token=ByteArray(16).also{SecureRandom().nextBytes(it)}.joinToString(""){String.format(Locale.ROOT,"%02x",it.toInt() and 255)}
     private val nonce=ByteArray(16).also{SecureRandom().nextBytes(it)}.joinToString(""){String.format(Locale.ROOT,"%02x",it.toInt() and 255)}
-    val code=token
+    val code=pin
     val address="http://"+ip.hostAddress+":"+server.localPort
     private val host=ip.hostAddress+":"+server.localPort
     @Volatile private var active=true
@@ -92,13 +93,14 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
                 response(socket,"403 Forbidden","Origem de acesso inválida. <a href='/'>Voltar</a>");return
             }
             if(request.method=="GET" && request.path in listOf("/","/login","/save")){
-                response(socket,"200 OK","<p>Digite o código exibido no celular. Use apenas sua rede Wi-Fi de confiança.</p><form method='post' action='/login' enctype='application/x-www-form-urlencoded'><label>Código <input name='code' type='password' required autocomplete='off' maxlength='8' inputmode='numeric'></label><button>Abrir configurações</button></form>");return
+                response(socket,"200 OK","<p>Digite o código exibido no celular. Use apenas sua rede Wi-Fi de confiança.</p><form method='post' action='/login' enctype='application/x-www-form-urlencoded'><label>Código <input name='code' type='password' required autocomplete='off' maxlength='4' minlength='4' inputmode='numeric' pattern='[0-9]{4}'></label><button>Abrir configurações</button></form>");return
             }
             if(request.method=="GET" && request.path=="/favicon.ico"){response(socket,"404 Not Found","");return}
             if(request.method!="POST" || request.path !in listOf("/login","/save")){response(socket,"404 Not Found","Página indisponível. <a href='/'>Voltar</a>");return}
             val data=request.form
-            if(!MessageDigest.isEqual(token.toByteArray(),data["code"].orEmpty().trim().toByteArray())){
-                attempts++;response(socket,"403 Forbidden","Código incorreto. <a href='/'>Tentar novamente</a>");if(attempts>=8)close();return
+            val expected=if(request.path=="/login")pin else token
+            if(!MessageDigest.isEqual(expected.toByteArray(),data["code"].orEmpty().trim().toByteArray())){
+                attempts++;response(socket,"403 Forbidden",if(attempts>=5)"Limite de tentativas. Abra uma nova sessão no celular." else "Código incorreto. <a href='/'>Tentar novamente</a>");if(attempts>=5)close();return
             }
             if(!isActive()){response(socket,"403 Forbidden","Sessão expirada.");return}
             if(request.path=="/login"){
@@ -128,7 +130,7 @@ const order=()=>field('module_order').value.split(',');const isRight=m=>field('r
 const on=k=>!!field(k)?.checked, val=k=>field(k)?.value||'';
 const enabled=m=>m==='CLOCK'||(m==='NETWORK'?(on('module_network')||on('module_wifi')):on(keys[m]));
 const col=r=>order().filter(m=>groups[page].includes(m)&&isRight(m)===r);
-const visiblePages=()=>groups.map((g,i)=>i).filter(i=>i===0||groups[i].some(m=>m!=='CLOCK'&&enabled(m)));
+const visiblePages=()=>groups.map((g,i)=>i).filter(i=>i===0||(on('panel_'+i)&&groups[i].some(m=>m!=='CLOCK'&&enabled(m))));
 function button(label,fn,disabled=false){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.onclick=fn;return b}
 function swap(delta){const list=col(isRight(selected)),i=list.indexOf(selected),other=list[i+delta];if(!other)return;const all=order(),a=all.indexOf(selected),b=all.indexOf(other);[all[a],all[b]]=[all[b],all[a]];field('module_order').value=all.join(',');render()}
 function sample(m,scenario){
@@ -172,9 +174,10 @@ function paint(){
  if(!col(false).some(enabled)||!col(true).some(enabled))columns.style.gridTemplateColumns='1fr';
  order().filter(m=>groups[page].includes(m)&&!enabled(m)).forEach(m=>{off.append(button(labels[m]+' · desativado',()=>{selected=m;render()}))});
  const notes=[];
- if(!visiblePages().includes(page))notes.push('Painel desativado no aparelho; ative algum módulo para exibi-lo.');
+ if(!visiblePages().includes(page))notes.push('Painel oculto no aparelho. Habilite o painel e pelo menos um módulo.');
  if(rest)notes.push('Modo descanso: somente o relógio aparece fora do expediente.');
  notes.push('Brilho simulado: '+val(scenario==='night'?'night_brightness':'day_brightness')+'%.');
+ if(page===3&&on('filter_news'))notes.push('Filtro de manchetes policiais e violentas ativo.');
  notes.push(on('rotate_pages')?'Rotação: '+val('rotate_seconds')+' s; pausa em reuniões.':'Rotação manual.');
  if(on('module_camera'))notes.push('Câmera: retorno após '+val('camera_seconds')+' s.');
  if(on('pixel_shift'))notes.push('Proteção contra retenção ativa.');
@@ -196,7 +199,7 @@ function render(){
 }
 by('resetLayout').onclick=()=>{field('module_order').value=defaultOrder.join(',');defaultOrder.forEach(m=>{field('right_'+m).value=defaultRight.includes(m)?'1':'0';field('size_'+m).value='100'});selected=null;render()};
 by('scenario').onchange=paint;
-const contextual={show_uv:0,show_air:0,show_sun:0,rain_alert:0,show_countdown:0,adaptive_layout:0,meeting_progress:0,agenda_tomorrow:0,module_world:1,module_notes:1,module_timer:1,module_network:2,module_wifi:2,module_rss:3,module_football:3,camera_mini:0};
+const contextual={show_uv:0,show_air:0,show_sun:0,rain_alert:0,show_countdown:0,adaptive_layout:0,meeting_progress:0,agenda_tomorrow:0,module_world:1,module_notes:1,module_timer:1,module_network:2,module_wifi:2,module_rss:3,module_football:3,camera_mini:0,panel_1:1,panel_2:2,panel_3:3,filter_news:3};
 f.addEventListener('input',event=>{const k=event.target.name;if(!k)return;if(k in contextual){page=contextual[k];selected=null;if(k==='meeting_progress'||k==='adaptive_layout')by('scenario').value='meeting';if(k==='agenda_tomorrow')by('scenario').value='tomorrow';if(k==='rain_alert')by('scenario').value='rain';render()}else{if(k==='night_mode'||k==='rest_mode'||k==='night_brightness')by('scenario').value='night';if(k==='thermal_alert'||k==='thermal_threshold')by('scenario').value='hot';paint()}});render();
 """ }
 }

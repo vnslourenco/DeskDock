@@ -203,7 +203,7 @@ class MainActivity : Activity() {
         dashboard.render(controller.state.value,settings,true);syncMini()
         if(!settings.shift) dashboard.shiftForBurnInProtection(false)
         brightness(System.currentTimeMillis()); restartForecast();restartRotation(); DockAutomation.scheduleWake(this)
-        refreshProductivity();information.refreshAll();controller.refreshAll()
+        refreshProductivity();information.configChanged();controller.refreshAll()
     }
     private fun loadCameras():List<CameraConfig>?=try{cameraStore.load()}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível acessar as câmeras. Dados preservados.",Toast.LENGTH_LONG).show();null}
     private fun saveCameras(list:List<CameraConfig>):Boolean=try{cameraStore.save(list);true}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível salvar as câmeras",Toast.LENGTH_LONG).show();false}
@@ -373,9 +373,10 @@ class MainActivity : Activity() {
         val scope=uiScope ?: return
         val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(Color.BLACK)}
         val caption=TextView(this).apply{setTextColor(Color.WHITE);gravity=Gravity.CENTER;text="Carregando radar…"}
-        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Mapa de chuva centrado na Grande São Paulo"}
+        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Mapa de chuva de Pirituba ou Grande São Paulo"}
         val controls=LinearLayout(this).apply{gravity=Gravity.CENTER}
         val credit=TextView(this).apply{setTextColor(Color.LTGRAY);text="Weather data by RainViewer · © OpenStreetMap contributors";gravity=Gravity.CENTER;setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
+        caption.textSize=12f;credit.textSize=10f
         body.addView(caption,LinearLayout.LayoutParams(-1,-2))
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
         body.addView(credit,LinearLayout.LayoutParams(-1,-2));body.addView(controls,LinearLayout.LayoutParams(-1,-2))
@@ -390,13 +391,13 @@ class MainActivity : Activity() {
                     if(!dialog.isShowing){frame.bitmap.recycle();return@launch}
                     image.setImageBitmap(frame.bitmap);bitmap?.recycle();bitmap=frame.bitmap
                     val stamp=Instant.ofEpochMilli(frame.time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-                    caption.text=(if(requestedZoom==RadarViewport.LOCAL)"Grande São Paulo" else "Sudeste / região de SP")+" · "+stamp+" · "+RadarViewport.view(requestedZoom).km.toInt()+" km de largura · radar ampliado"
+                    caption.text=(if(requestedZoom==RadarViewport.LOCAL)"Pirituba" else "Grande São Paulo")+" · "+stamp+" · "+RadarViewport.view(requestedZoom).km.toInt()+" km de largura · radar ampliado"
                 } catch(e:CancellationException){throw e}
                 catch(_:Exception){caption.text=if(bitmap==null)"Radar indisponível · tente atualizar" else "Falha no novo enquadramento · imagem anterior preservada"}
             }
         }
-        controls.addView(Button(this).apply{text="Região ampliada";setOnClickListener{zoom=RadarViewport.REGION;fetch()}})
-        controls.addView(Button(this).apply{text="Grande SP";setOnClickListener{zoom=RadarViewport.LOCAL;fetch()}})
+        controls.addView(Button(this).apply{text="Pirituba";setOnClickListener{zoom=RadarViewport.LOCAL;fetch()}})
+        controls.addView(Button(this).apply{text="Grande SP";setOnClickListener{zoom=RadarViewport.REGION;fetch()}})
         controls.addView(Button(this).apply{text="Atualizar";setOnClickListener{fetch()}})
         controls.addView(Button(this).apply{text="Fechar";setOnClickListener{dialog.dismiss()}})
         dialog.setOnDismissListener{job?.cancel();image.setImageDrawable(null);bitmap?.recycle();bitmap=null;if(radarDialog===dialog)radarDialog=null}
@@ -496,7 +497,7 @@ class MainActivity : Activity() {
     }
     private fun availablePages():List<Int>{
         val active=buildSet{add(DockModule.CLOCK);if(settings.world)add(DockModule.WORLD);if(settings.notes)add(DockModule.NOTES);if(settings.timer)add(DockModule.TIMER);if(settings.workProgress)add(DockModule.WORK);if(settings.network || settings.wifi)add(DockModule.NETWORK);if(settings.rss)add(DockModule.RSS);if(settings.football)add(DockModule.FOOTBALL)}
-        return ProductivityLogic.pages(active)
+        return ProductivityLogic.pages(active,settings.hiddenPages)
     }
     private fun pageMenu(){
         val pages=availablePages()
@@ -527,10 +528,11 @@ class MainActivity : Activity() {
         dashboard.updateProductivity(notesStore.load(),zones)
     }
     private fun productivityMenu(){
-        AlertDialog.Builder(this).setTitle("Dashboards e produtividade").setItems(arrayOf("Rotação automática","Relógios internacionais","Anotações e lembretes","Indicador de expediente")){_,i->when(i){
+        AlertDialog.Builder(this).setTitle("Dashboards e produtividade").setItems(arrayOf("Rotação automática","Relógios internacionais","Anotações e lembretes","Indicador de expediente","Habilitar painéis")){_,i->when(i){
             0 -> form("Rotação automática"){check("Alternar dashboards automaticamente","rotate_pages",false);number("Intervalo (segundos)","rotate_seconds",30,10,300)}
             1 -> worldSettings()
             2 -> notesMenu()
+            4 -> form("Painéis visíveis"){check("Produtividade","panel_1",true);check("Rede","panel_2",true);check("Notícias e futebol","panel_3",true)}
             3 -> form("Indicador de expediente"){check("Mostrar progresso","module_work",true);number("Início (hora)","work_start",ProductivityLogic.DEFAULT_START,0,23);number("Fim (hora)","work_end",ProductivityLogic.DEFAULT_END,0,23)}
         }}.setNegativeButton("Fechar",null).show()
     }
@@ -602,11 +604,12 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun infoMenu(){
-        AlertDialog.Builder(this).setTitle("Informações e rede").setItems(arrayOf("Internet e Wi-Fi","Histórico de quedas","Fontes RSS","Futebol")){_,i->when(i){
+        AlertDialog.Builder(this).setTitle("Informações e rede").setItems(arrayOf("Internet e Wi-Fi","Histórico de quedas","Fontes RSS","Futebol","Filtro de notícias")){_,i->when(i){
             0 -> form("Internet e Wi-Fi"){check("Medir conectividade e resposta HTTPS","module_network",true);check("Exibir intensidade Wi-Fi","module_wifi",true)}
             1 -> networkHistory()
             2 -> rssSettings()
             3 -> footballSettings()
+            4 -> form("Filtro de notícias"){check("Ocultar notícias policiais e violentas","filter_news",true)}
         }}.setNegativeButton("Fechar",null).show()
     }
     private fun networkHistory(){
@@ -635,7 +638,7 @@ class MainActivity : Activity() {
     }
     private fun footballSettings(){
         AlertDialog.Builder(this).setTitle("Corinthians")
-            .setMessage("Resultados, próximos jogos e classificação do Brasileirão Série A. Dados da ESPN, sem conta ou token. O serviço externo pode ficar indisponível.")
+            .setMessage("Resultados, próximos jogos e classificação do Brasileirão Série A. Dados da ESPN via calendário do Corinthians e placares da liga, sem conta ou token. As manchetes do ge continuam disponíveis quando os placares falham.")
             .setPositiveButton("Atualizar"){_,_->prefs.edit().putBoolean("module_football",true).apply();applySettings();information.refreshFootball(true)}
             .setNeutralButton("Desativar"){_,_->prefs.edit().putBoolean("module_football",false).apply();applySettings()}
             .setNegativeButton("Fechar",null).show()
