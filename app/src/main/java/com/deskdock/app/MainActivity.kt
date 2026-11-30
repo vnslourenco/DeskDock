@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.util.concurrent.atomic.AtomicBoolean
@@ -506,7 +505,8 @@ class MainActivity : Activity() {
             pendingUpdate=file
             startActivityForResult(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)),63);return
         }
-        val uri=FileProvider.getUriForFile(this,packageName+".updates",file)
+        check(file.canonicalFile==File(cacheDir,"updates/update.apk").canonicalFile && file.isFile)
+        val uri=Uri.parse("content://"+packageName+".updates/update.apk")
         startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
     private fun healthMenu(){
