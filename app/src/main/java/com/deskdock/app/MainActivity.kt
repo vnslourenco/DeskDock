@@ -10,6 +10,15 @@ import java.net.Inet4Address
 import java.util.concurrent.atomic.AtomicBoolean
 import java.io.File
 import com.deskdock.app.data.HealthMonitor
+import com.deskdock.app.data.InformationController
+import com.deskdock.app.data.InformationRepository
+import com.deskdock.app.data.FootballCredentials
+import com.deskdock.app.data.NotesStore
+import com.deskdock.app.data.QuickNote
+import com.deskdock.app.util.ProductivityLogic
+import java.time.LocalDateTime
+import java.time.LocalDate
+import java.time.LocalTime
 import com.deskdock.app.data.SettingsBackup
 import com.deskdock.app.data.LocalConfigServer
 import com.deskdock.app.data.UpdateRepository
@@ -60,6 +69,11 @@ class MainActivity : Activity() {
     private lateinit var camera: CameraSession
     private var uiScope: CoroutineScope? = null
     private var forecastJob: Job? = null
+    private var rotationJob:Job?=null
+    private lateinit var information:InformationController
+    private val notesStore by lazy{NotesStore(applicationContext)}
+    private var pageIndex=0
+    private val defaultZones="America/Sao_Paulo\nAsia/Dubai\nEurope/Madrid\nAsia/Almaty"
     private var lastBrightness = -1f
     private var radarDialog:AlertDialog?=null
     private val cameraStore by lazy{CameraStore(prefs)}
@@ -79,14 +93,16 @@ class MainActivity : Activity() {
         if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
         if(HealthMonitor.safeMode(this)) HealthMonitor.setSafe(this,true)
         controller = DashboardController(applicationContext)
+        information=InformationController(applicationContext)
         dashboard = DockView(this).apply {
-            onRefreshRequested = { controller.refreshAll() }
+            onRefreshRequested = { controller.refreshAll(); information.refreshAll() }
             onSettingsRequested = { settingsMenu() }
             onCameraRequested = { openCamera() }
             onDiagnosticsRequested = { diagnostics() }
             onRadarRequested = { showRadar() }
             onTimerRequested = { timerMenu() }
             onHolidaysRequested = { holidayCalendar() }
+            onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()}
         }
         camera = CameraSession(this) { controller.camera(it) }
         val root = FrameLayout(this).apply {
@@ -104,7 +120,7 @@ class MainActivity : Activity() {
     }
     private fun effectiveSettings():DockSettings {
         val s=DockSettings.read(prefs)
-        return if(HealthMonitor.safeMode(this))s.copy(weather=false,agenda=false,camera=false,fx=false,radar=false,rest=false,sleep=false,wake=false,forceLock=false,animations=false,alternate=false) else s
+        return if(HealthMonitor.safeMode(this))s.copy(weather=false,agenda=false,camera=false,fx=false,radar=false,rest=false,sleep=false,wake=false,forceLock=false,animations=false,alternate=false,rotate=false,world=false,notes=false,network=false,wifi=false,rss=false,football=false) else s
     }
     override fun onResume() {
         super.onResume()
@@ -113,6 +129,10 @@ class MainActivity : Activity() {
         controller.start()
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler{_,e->HealthMonitor.record(this,"Interface",e)})
         uiScope = s
+        information.start()
+        s.launch{information.state.collect{value->dashboard.updateInformation(value)}}
+        refreshProductivity()
+        s.launch{while(isActive){runCatching{notesStore.deliverDue();refreshProductivity()}.onFailure{HealthMonitor.record(this@MainActivity,"Lembretes",it)};delay(30_000L)}}
         s.launch { controller.state.collect { state ->
             runCatching{dashboard.render(state,settings)}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
             runCatching{brightness(state.now)}.onFailure{HealthMonitor.record(this@MainActivity,"Energia",it)}
@@ -123,12 +143,13 @@ class MainActivity : Activity() {
         DockAutomation.scheduleWake(this)
         val timerEnd=prefs.getLong("timer_end",0); if(timerEnd>System.currentTimeMillis()) DockAutomation.scheduleTimer(this,timerEnd) else DockAutomation.finishTimer(this)
         s.launch { while(isActive) { delay(90_000L); dashboard.shiftForBurnInProtection(settings.shift) } }
-        restartForecast()
+        restartForecast();restartRotation()
     }
     override fun onPause() {
         closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
         camera.stopSession()
-        uiScope?.cancel(); uiScope = null; forecastJob = null
+        uiScope?.cancel(); uiScope = null; forecastJob = null;rotationJob=null
+        information.stop()
         controller.stop()
         super.onPause()
     }
@@ -172,8 +193,8 @@ class MainActivity : Activity() {
         settings = effectiveSettings()
         dashboard.render(controller.state.value,settings,true)
         if(!settings.shift) dashboard.shiftForBurnInProtection(false)
-        brightness(System.currentTimeMillis()); restartForecast(); DockAutomation.scheduleWake(this)
-        controller.refreshAll()
+        brightness(System.currentTimeMillis()); restartForecast();restartRotation(); DockAutomation.scheduleWake(this)
+        refreshProductivity();information.refreshAll();controller.refreshAll()
     }
     private fun loadCameras():List<CameraConfig>?=try{cameraStore.load()}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível acessar as câmeras. Dados preservados.",Toast.LENGTH_LONG).show();null}
     private fun saveCameras(list:List<CameraConfig>):Boolean=try{cameraStore.save(list);true}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível salvar as câmeras",Toast.LENGTH_LONG).show();false}
@@ -340,10 +361,10 @@ class MainActivity : Activity() {
         }.setNegativeButton("Fechar",null).show()
     }
     private fun settingsMenu() {
-        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Posição e tamanho dos módulos","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação")
+        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Posição e tamanho dos módulos","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede")
         AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
             .setItems(categories) { _, which -> when(which) {
-                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true) }
+                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("RSS","module_rss",false);check("Futebol","module_football",false) }
                 1 -> form(categories[1]) {
                     check("Modo noturno automático","night_mode",true)
                     check("Descanso fora do expediente","rest_mode",false)
@@ -391,7 +412,177 @@ class MainActivity : Activity() {
                 9 -> openLocalConfig()
                 10 -> maintenanceMenu()
                 11 -> healthMenu()
+                12 -> productivityMenu()
+                13 -> infoMenu()
             } }.setNegativeButton("Fechar",null).show()
+    }
+    private fun availablePages():List<Int>{
+        val active=buildSet{add(DockModule.CLOCK);if(settings.world)add(DockModule.WORLD);if(settings.notes)add(DockModule.NOTES);if(settings.timer)add(DockModule.TIMER);if(settings.workProgress)add(DockModule.WORK);if(settings.network || settings.wifi)add(DockModule.NETWORK);if(settings.rss)add(DockModule.RSS);if(settings.football)add(DockModule.FOOTBALL)}
+        return ProductivityLogic.pages(active)
+    }
+    private fun pageMenu(){
+        val pages=availablePages()
+        AlertDialog.Builder(this).setTitle("Selecionar dashboard").setItems(pages.map{ProductivityLogic.names[it]}.toTypedArray()){_,index->pageIndex=pages[index];dashboard.setPage(pageIndex);restartRotation(false)}.setNegativeButton("Fechar",null).show()
+    }
+    private fun restartRotation(reset:Boolean=true){
+        rotationJob?.cancel()
+        val pages=availablePages()
+        if(reset && pageIndex !in pages)pageIndex=0
+        dashboard.setPage(pageIndex)
+        if(!settings.rotate || pages.size<2)return
+        rotationJob=uiScope?.launch{
+            while(isActive){
+                delay(settings.rotateSeconds*1000L)
+                if(!hasWindowFocus() || camera.isOpen() || radarDialog?.isShowing==true || localServer!=null)continue
+                val state=controller.state.value
+                val now=System.currentTimeMillis()
+                val fresh=state.agendaDate==LocalDate.now().toString() && state.calendar.updated!=null && state.calendar.error==null
+                if(settings.agenda && ProductivityLogic.meetingPriority(state.events,now,fresh)){pageIndex=0;dashboard.setPage(0);continue}
+                val available=availablePages()
+                pageIndex=available[(available.indexOf(pageIndex)+1).coerceAtLeast(0)%available.size]
+                dashboard.setPage(pageIndex)
+            }
+        }
+    }
+    private fun refreshProductivity(){
+        val zones=runCatching{ProductivityLogic.validZones(prefs.getString("world_zones",defaultZones).orEmpty())}.getOrDefault(emptyList())
+        dashboard.updateProductivity(notesStore.load(),zones)
+    }
+    private fun productivityMenu(){
+        AlertDialog.Builder(this).setTitle("Dashboards e produtividade").setItems(arrayOf("Rotação automática","Relógios internacionais","Anotações e lembretes","Indicador de expediente")){_,i->when(i){
+            0 -> form("Rotação automática"){check("Alternar dashboards automaticamente","rotate_pages",false);number("Intervalo (segundos)","rotate_seconds",30,10,300)}
+            1 -> worldSettings()
+            2 -> notesMenu()
+            3 -> form("Indicador de expediente"){check("Mostrar progresso","module_work",true);number("Início (hora)","work_start",8,0,23);number("Fim (hora)","work_end",18,0,23)}
+        }}.setNegativeButton("Fechar",null).show()
+    }
+    private fun worldSettings(){
+        val selected=runCatching{ProductivityLogic.validZones(prefs.getString("world_zones",defaultZones).orEmpty())}.getOrDefault(emptyList()).toMutableList()
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,12,24,12)}
+        val list=TextView(this).apply{textSize=16f;setPadding(0,0,0,12)}
+        fun render(){list.text=if(selected.isEmpty())"Nenhuma cidade" else selected.joinToString("\n")}
+        render();body.addView(list)
+        val search=Button(this).apply{text="Adicionar cidade / fuso";setOnClickListener{
+            if(selected.size>=8){Toast.makeText(this@MainActivity,"Máximo de 8 cidades",Toast.LENGTH_SHORT).show();return@setOnClickListener}
+            val all=ZoneId.getAvailableZoneIds().filter{it.contains("/") && !it.startsWith("Etc/")}.sorted()
+            val query=EditText(this@MainActivity).apply{hint="Buscar cidade, ex.: Dubai"}
+            val lv=ListView(this@MainActivity)
+            val adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_list_item_1,all.toMutableList());lv.adapter=adapter
+            query.addTextChangedListener(object:android.text.TextWatcher{
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){adapter.clear();adapter.addAll(all.filter{it.replace('_',' ').contains(s.orEmpty(),true)});adapter.notifyDataSetChanged()}
+                override fun afterTextChanged(s:android.text.Editable?){}
+            })
+            val view=LinearLayout(this@MainActivity).apply{orientation=LinearLayout.VERTICAL;addView(query);addView(lv,LinearLayout.LayoutParams(-1,0,1f))}
+            val dialog=AlertDialog.Builder(this@MainActivity).setTitle("Selecionar fuso").setView(view).setNegativeButton("Cancelar",null).create()
+            lv.setOnItemClickListener{_,_,position,_->adapter.getItem(position)?.let{if(it !in selected)selected.add(it)};render();dialog.dismiss()}
+            dialog.show();dialog.window?.setLayout(-1,-1)
+        }}
+        body.addView(search)
+        body.addView(Button(this).apply{text="Remover cidade";setOnClickListener{
+            AlertDialog.Builder(this@MainActivity).setTitle("Remover").setItems(selected.toTypedArray()){_,i->selected.removeAt(i);render()}.setNegativeButton("Cancelar",null).show()
+        }})
+        AlertDialog.Builder(this).setTitle("Relógios internacionais").setView(ScrollView(this).apply{addView(body)}).setPositiveButton("Salvar"){_,_->prefs.edit().putString("world_zones",selected.joinToString("\n")).apply();refreshProductivity()}.setNegativeButton("Cancelar",null).show()
+    }
+    private fun notesMenu(){
+        val notes=notesStore.load()
+        val entries=listOf("Adicionar anotação / lembrete")+notes.map{n->n.text.take(75)+(if(n.due>0)" · "+Instant.ofEpochMilli(n.due).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")) else "")}
+        AlertDialog.Builder(this).setTitle("Anotações e lembretes").setItems(entries.toTypedArray()){_,i->
+            if(i==0)editNote(null) else editNote(notes[i-1])
+        }.setNegativeButton("Fechar",null).show()
+    }
+    private fun editNote(old:QuickNote?){
+        val text=EditText(this).apply{hint="Anotação";setText(old?.text.orEmpty());maxLines=5;filters=arrayOf(android.text.InputFilter.LengthFilter(500))}
+        var due=old?.due ?: 0L
+        val dueLabel=TextView(this)
+        fun refreshDue(){dueLabel.text=if(due==0L)"Sem lembrete" else "Lembrete: "+Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}
+        refreshDue()
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(text);addView(dueLabel)}
+        body.addView(Button(this).apply{text="Definir data e hora";setOnClickListener{
+            val zone=ZoneId.systemDefault();val initial=if(due>0)Instant.ofEpochMilli(due).atZone(zone) else ZonedDateTime.now().plusHours(1)
+            android.app.DatePickerDialog(this@MainActivity,{_,y,m,d->
+                android.app.TimePickerDialog(this@MainActivity,{_,h,min->
+                    due=LocalDateTime.of(y,m+1,d,h,min).atZone(zone).toInstant().toEpochMilli();refreshDue()
+                },initial.hour,initial.minute,true).show()
+            },initial.year,initial.monthValue-1,initial.dayOfMonth).show()
+        }})
+        body.addView(Button(this).apply{text="Remover horário";setOnClickListener{due=0;refreshDue()}})
+        val builder=AlertDialog.Builder(this).setTitle(if(old==null)"Nova anotação" else "Editar anotação").setView(ScrollView(this).apply{addView(body)}).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
+        if(old!=null)builder.setNeutralButton("Excluir"){_,_->AlertDialog.Builder(this).setTitle("Excluir anotação?").setPositiveButton("Excluir"){_,_->notesStore.save(notesStore.load().filterNot{it.id==old.id});refreshProductivity()}.setNegativeButton("Cancelar",null).show()}
+        val dialog=builder.create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val value=text.text.toString().trim()
+            if(value.isEmpty()){text.error="Informe uma anotação";return@setOnClickListener}
+            if(due>0 && due<=System.currentTimeMillis() && due!=old?.due){Toast.makeText(this,"Escolha um horário futuro",Toast.LENGTH_SHORT).show();return@setOnClickListener}
+            try{
+                val notes=notesStore.load().toMutableList()
+                if(old==null)notes.add(notesStore.newNote(value,due))
+                else{val i=notes.indexOfFirst{it.id==old.id};if(i>=0)notes[i]=old.copy(text=value,due=due,notified=if(due==old.due)old.notified else false)}
+                notesStore.save(notes);refreshProductivity();dialog.dismiss();if(due>0)requestNotificationPermission()
+            }catch(e:Exception){HealthMonitor.record(this,"Anotações",e);Toast.makeText(this,"Não foi possível salvar (máximo 50 anotações)",Toast.LENGTH_LONG).show()}
+        }}
+        dialog.show()
+    }
+    private fun infoMenu(){
+        AlertDialog.Builder(this).setTitle("Informações e rede").setItems(arrayOf("Internet e Wi-Fi","Histórico de quedas","Fontes RSS","Futebol")){_,i->when(i){
+            0 -> form("Internet e Wi-Fi"){check("Medir conectividade e resposta HTTPS","module_network",true);check("Exibir intensidade Wi-Fi","module_wifi",true)}
+            1 -> networkHistory()
+            2 -> rssSettings()
+            3 -> footballSettings()
+        }}.setNegativeButton("Fechar",null).show()
+    }
+    private fun networkHistory(){
+        val h=information.state.value.network
+        val fmt=DateTimeFormatter.ofPattern("dd/MM HH:mm:ss")
+        fun stamp(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(fmt)
+        val msg=buildString{
+            append("Medição a cada 30 s enquanto o DeskDock está ativo. A latência é o tempo de resposta HTTPS, não ping ICMP.\n")
+            h.current?.let{append("\nÚltima amostra: "+stamp(it.at));append("\nResposta: "+(it.latency?.let{"$it ms"} ?: "indisponível"))}
+            h.downSince?.let{append("\nSem conexão validada desde "+stamp(it))}
+            append("\n\nÚltimas interrupções observadas (até 50):\n")
+            if(h.outages.isEmpty())append("Nenhum registro")
+            h.outages.asReversed().forEach{(start,end)->append("\n"+stamp(start)+" → "+stamp(end)+" · "+Agenda.duration(end-start))}
+        }
+        AlertDialog.Builder(this).setTitle("Histórico de conectividade").setMessage(msg).setPositiveButton("Fechar",null).setNeutralButton("Medir agora"){_,_->information.refreshNetwork()}.show()
+    }
+    private fun rssSettings(){
+        val edit=EditText(this).apply{hint="https://.../rss";setText(prefs.getString("rss_urls",""));minLines=4;inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE}
+        val dialog=AlertDialog.Builder(this).setTitle("Fontes RSS").setMessage("Uma URL HTTPS por linha, até cinco fontes. As manchetes são atualizadas a cada 30 minutos.").setView(edit).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null).create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val urls=edit.text.toString().lines().map{it.trim()}.filter{it.isNotBlank()}.distinct()
+            if(urls.size>5 || urls.any{!runCatching{val u=java.net.URL(it);u.protocol=="https" && u.userInfo==null && u.host.isNotBlank() && it.length<=2048}.getOrDefault(false)}){edit.error="Use até 5 URLs HTTPS válidas";return@setOnClickListener}
+            prefs.edit().putString("rss_urls",urls.joinToString("\n")).putBoolean("module_rss",urls.isNotEmpty()).apply();information.configChanged();applySettings();dialog.dismiss()
+        }}
+        dialog.show()
+    }
+    private fun footballSettings(){
+        val creds=FootballCredentials(applicationContext)
+        val token=EditText(this).apply{hint="Token da Football-Data.org";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;setSingleLine()}
+        val code=EditText(this).apply{hint="Competição (ex.: BSA)";setText(creds.competition());setSingleLine()}
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(TextView(this@MainActivity).apply{text="Crie um token em football-data.org. BSA = Brasileirão Série A. Token em branco reutiliza o salvo, se houver."});addView(token);addView(code)}
+        val d=AlertDialog.Builder(this).setTitle("Futebol · configurar time").setView(body).setPositiveButton("Buscar times",null).setNegativeButton("Cancelar",null).setNeutralButton("Desativar"){_,_->creds.clear();prefs.edit().putBoolean("module_football",false).apply();information.configChanged();applySettings()}.create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val scope=uiScope ?: return@setOnClickListener
+            val competition=code.text.toString().trim().uppercase(java.util.Locale.ROOT)
+            if(!competition.matches(Regex("[A-Z0-9]{2,8}"))){code.error="Código inválido";return@setOnClickListener}
+            val raw=token.text.toString().trim().ifBlank{runCatching{creds.token()}.getOrDefault("")}
+            if(raw.isBlank() || raw.length>256){token.error="Informe um token";return@setOnClickListener}
+            d.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
+            scope.launch{
+                try{
+                    val teams=withContext(Dispatchers.IO){InformationRepository(applicationContext).teams(competition,raw)}
+                    if(!d.isShowing)return@launch
+                    d.dismiss()
+                    if(teams.isEmpty()){Toast.makeText(this@MainActivity,"Nenhum time encontrado",Toast.LENGTH_LONG).show();return@launch}
+                    AlertDialog.Builder(this@MainActivity).setTitle("Escolha seu time").setItems(teams.map{it.name}.toTypedArray()){_,i->
+                        try{creds.save(raw,competition,teams[i]);prefs.edit().putBoolean("module_football",true).apply();information.configChanged();applySettings()}
+                        catch(e:Exception){HealthMonitor.record(this@MainActivity,"Credencial futebol",e);Toast.makeText(this@MainActivity,"Falha ao salvar token",Toast.LENGTH_LONG).show()}
+                    }.setNegativeButton("Cancelar",null).show()
+                }catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(this@MainActivity,"Futebol",e);if(d.isShowing)token.error="Falha na consulta: verifique token, competição e cobertura"}
+                finally{if(d.isShowing)d.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=true}
+            }
+        }}
+        d.show()
     }
     private fun closeLocalConfig(){
         localServer?.close();localServer=null;localPending.set(false)
@@ -635,7 +826,7 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(requestCode: Int,permissions: Array<out String>,grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode == 42) controller.refreshAll()
+        if(requestCode == 42){controller.refreshAll();information.refreshNetwork()}
     }
     private fun enterImmersive() {
         @Suppress("DEPRECATION")
