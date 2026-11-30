@@ -293,7 +293,7 @@ class DockView(context: Context) : FrameLayout(context) {
         if(zones.isEmpty())add(c,label("Toque para adicionar cidades",15f,muted),5)
         zones.forEach{id->runCatching{
             val t=Instant.ofEpochMilli(now).atZone(ZoneId.of(id));val line=row()
-            val city=id.substringAfterLast('/').replace('_',' ')
+            val city=ProductivityLogic.city(id)
             weighted(line,label(city+" · "+t.format(DateTimeFormatter.ofPattern("dd/MM")),13f,muted),1f)
             line.addView(label(t.format(DateTimeFormatter.ofPattern("HH:mm")),23f,foreground,true));add(c,line,7)
         }}

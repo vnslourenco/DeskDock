@@ -30,3 +30,6 @@ Browser setup listens on fixed TCP 8765 for each explicitly started Wi-Fi sessio
 
 ## 3.7.2
 Camera playback uses VideoLAN LibVLC 3.6.5 (ARM64/ARMv7 APK). It tries TCP and UDP with hardware and software decoding, bounds startup attempts, starts automatic return only when playback and video output are reported, and supports a draft URL video test and audio mute. Camera credentials remain in the Android Keystore vault and are not included in app error messages. Physical camera validation is required. LibVLC is provided by VideoLAN under its applicable LGPL license; see https://code.videolan.org/videolan/libvlcjni and https://www.videolan.org/legal.html for source and license information.
+
+## 3.7.3
+Defaults for new installs: São Paulo and Moscow, Monday–Friday 08:00–17:00, balanced columns. Explicit saved preferences are preserved. Camera buffering notifications no longer obscure already playing video. Layout editing uses a page-specific two-column schematic preview; shared modules retain a shared placement. Web preview is illustrative, not an exact device screenshot.

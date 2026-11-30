@@ -9,6 +9,11 @@ object ProductivityLogic {
         setOf(DockModule.CLOCK,DockModule.NETWORK,DockModule.RSS,DockModule.FOOTBALL)
     )
     val names=listOf("Principal","Produtividade","Informações")
+    const val DEFAULT_ZONES="America/Sao_Paulo\nEurope/Moscow"
+    const val DEFAULT_START=8
+    const val DEFAULT_END=17
+    const val DEFAULT_WEEKENDS_OFF=true
+    fun city(id:String)=when(id){"America/Sao_Paulo"->"São Paulo";"Europe/Moscow"->"Moscou";else->id.substringAfterLast('/').replace('_',' ')}
     fun pages(enabled:Set<DockModule>):List<Int> = groups.indices.filter{index-> index==0 || groups[index].any{it!=DockModule.CLOCK && it in enabled}}
     fun meetingPriority(events:List<CalendarEvent>,now:Long,fresh:Boolean):Boolean =
         fresh && (Agenda.active(events,now).isNotEmpty() || Agenda.next(events,now)?.let{it.startMillis-now<=300_000L}==true)

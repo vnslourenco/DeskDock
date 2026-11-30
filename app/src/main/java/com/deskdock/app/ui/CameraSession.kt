@@ -103,10 +103,12 @@ class CameraSession(context:Context,private val report:(String?)->Unit):FrameLay
                             else if(ready){handler.removeCallbacks(stall);handler.postDelayed(stall,CameraPlaybackPlan.stallTimeoutMs)}
                         }
                         MediaPlayer.Event.Buffering->{
-                            if(buffering<100f){
-                                status.visibility=VISIBLE;status.text="Carregando vídeo · "+mode.label
-                                if(ready){handler.removeCallbacks(stall);handler.postDelayed(stall,CameraPlaybackPlan.stallTimeoutMs)}
-                            }else if(ready && videoOut){status.visibility=GONE;handler.removeCallbacks(stall)}
+                            if(ready){
+                                // Live RTSP buffering events can occur while frames are displayed.
+                                status.visibility=GONE
+                            }else if(buffering<100f){
+                                status.visibility=VISIBLE;status.text="Carregando vídeo…"
+                            }
                         }
                         MediaPlayer.Event.EncounteredError->failure(g,"LibVLC retornou erro de reprodução · "+mode.label)
                         MediaPlayer.Event.EndReached->failure(g,"Fluxo encerrado · "+mode.label)

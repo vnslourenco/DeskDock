@@ -73,7 +73,7 @@ class MainActivity : Activity() {
     private lateinit var information:InformationController
     private val notesStore by lazy{NotesStore(applicationContext)}
     private var pageIndex=0
-    private val defaultZones="America/Sao_Paulo\nAsia/Dubai\nEurope/Madrid\nAsia/Almaty"
+    private val defaultZones=ProductivityLogic.DEFAULT_ZONES
     private var lastBrightness = -1f
     private var radarDialog:AlertDialog?=null
     private val cameraStore by lazy{CameraStore(prefs)}
@@ -369,7 +369,7 @@ class MainActivity : Activity() {
         }.setNegativeButton("Fechar",null).show()
     }
     private fun settingsMenu() {
-        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Posição e tamanho dos módulos","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede")
+        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Organizar painéis (prévia)","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede")
         AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
             .setItems(categories) { _, which -> when(which) {
                 0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("RSS","module_rss",false);check("Futebol","module_football",false) }
@@ -377,8 +377,9 @@ class MainActivity : Activity() {
                     check("Modo noturno automático","night_mode",true)
                     check("Descanso fora do expediente","rest_mode",false)
                     check("Deslocamento contra retenção","pixel_shift",true)
-                    number("Início do expediente (0–23)","work_start",8,0,23)
-                    number("Fim do expediente (0–23)","work_end",18,0,23)
+                    check("Expediente de segunda a sexta","weekends_off",ProductivityLogic.DEFAULT_WEEKENDS_OFF)
+                    number("Início do expediente (0–23)","work_start",ProductivityLogic.DEFAULT_START,0,23)
+                    number("Fim do expediente (0–23)","work_end",ProductivityLogic.DEFAULT_END,0,23)
                     number("Brilho de dia (%)","day_brightness",65,5,100)
                     number("Brilho fora do expediente (%)","night_brightness",15,1,100)
                     choice("Cor de destaque","accent",arrayOf("Azul aço","Azul vivo","Âmbar","Lavanda","Coral","Monocromático"))
@@ -408,7 +409,7 @@ class MainActivity : Activity() {
                     check("Permitir que a tela apague fora do expediente","sleep_screen",false)
                     check("Bloquear imediatamente (requer administrador; exige desbloqueio)","force_lock",false)
                     check("Acordar tela no início do expediente","wake_screen",false)
-                    check("Não trabalhar aos sábados e domingos","weekends_off",false)
+                    check("Não trabalhar aos sábados e domingos","weekends_off",ProductivityLogic.DEFAULT_WEEKENDS_OFF)
                     check("Respeitar feriados no expediente","holidays_off",false)
                     check("Aviso de bateria quente","thermal_alert",true)
                     number("Limite de temperatura (°C)","thermal_threshold",42,35,50)
@@ -461,7 +462,7 @@ class MainActivity : Activity() {
             0 -> form("Rotação automática"){check("Alternar dashboards automaticamente","rotate_pages",false);number("Intervalo (segundos)","rotate_seconds",30,10,300)}
             1 -> worldSettings()
             2 -> notesMenu()
-            3 -> form("Indicador de expediente"){check("Mostrar progresso","module_work",true);number("Início (hora)","work_start",8,0,23);number("Fim (hora)","work_end",18,0,23)}
+            3 -> form("Indicador de expediente"){check("Mostrar progresso","module_work",true);number("Início (hora)","work_start",ProductivityLogic.DEFAULT_START,0,23);number("Fim (hora)","work_end",ProductivityLogic.DEFAULT_END,0,23)}
         }}.setNegativeButton("Fechar",null).show()
     }
     private fun worldSettings(){
@@ -723,63 +724,89 @@ class MainActivity : Activity() {
             }.setNegativeButton("Fechar",null).show()
     }
     private fun layoutSettings() {
-        val order = settings.order.toMutableList()
-        val right = settings.rightModules.toMutableSet()
-        val sizes = settings.sizes.toMutableMap()
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,8,24,8) }
-        fun draw() {
-            body.removeAllViews()
-            body.addView(TextView(this).apply { text = "Defina a coluna, a ordem de cima para baixo e o tamanho de cada módulo. As escolhas ficam salvas."; setPadding(0,0,0,12) })
-            order.forEachIndexed { index,module ->
-                val block = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                block.addView(TextView(this).apply { text = module.title; textSize = 18f })
-                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                val position = Spinner(this).apply {
-                    adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Esquerda","Direita"))
-                    setSelection(if(module in right) 1 else 0)
-                    onItemSelectedListener = object: AdapterView.OnItemSelectedListener {
-                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                        override fun onItemSelected(parent: AdapterView<*>?,view: View?,position: Int,id: Long) {
-                            if(position == 1) right.add(module) else right.remove(module)
-                        }
-                    }
-                }
-                line.addView(position,LinearLayout.LayoutParams(0,-2,1f))
-                fun move(delta: Int) {
-                    val to = index + delta
-                    if(to in order.indices) { order.removeAt(index); order.add(to,module); draw() }
-                }
-                line.addView(Button(this).apply { text = "↑"; isEnabled = index > 0; contentDescription = "Mover para cima"; setOnClickListener { move(-1) } })
-                line.addView(Button(this).apply { text = "↓"; isEnabled = index < order.lastIndex; contentDescription = "Mover para baixo"; setOnClickListener { move(1) } })
-                block.addView(line)
-                val sizeText = TextView(this).apply { text = "Tamanho: "+(sizes[module] ?: 100)+"%" }
-                block.addView(sizeText)
-                block.addView(SeekBar(this).apply {
-                    max = 50; progress = (sizes[module] ?: 100)-75
-                    setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
-                        override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                        override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-                        override fun onProgressChanged(seekBar: SeekBar?,progress: Int,fromUser: Boolean) {
-                            sizes[module] = progress+75; sizeText.text = "Tamanho: "+(progress+75)+"%"
-                        }
-                    })
-                })
-                body.addView(block)
+        val saved=DockSettings.read(prefs)
+        var order=saved.order.toList()
+        val right=saved.rightModules.toMutableSet()
+        val sizes=saved.sizes.toMutableMap()
+        var page=dashboard.page().coerceIn(ProductivityLogic.names.indices)
+        var chosen:DockModule?=null
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(20,8,20,12)}
+        val tabs=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        val stage=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.TOP;setBackgroundColor(Color.BLACK);setPadding(8,8,8,8)}
+        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        body.addView(TextView(this).apply{text="Escolha um painel e toque em um módulo. O tamanho altera os textos. Prévia esquemática, não escala exata.";setPadding(0,0,0,12)})
+        body.addView(tabs);body.addView(stage);body.addView(controls)
+        fun enabled(m:DockModule)=when(m){
+            DockModule.CLOCK->true;DockModule.WEATHER,DockModule.FORECAST->saved.weather;DockModule.AGENDA->saved.agenda
+            DockModule.FX->saved.fx;DockModule.TIMER->saved.timer;DockModule.WORLD->saved.world;DockModule.NOTES->saved.notes
+            DockModule.WORK->saved.workProgress;DockModule.NETWORK->saved.network||saved.wifi;DockModule.RSS->saved.rss;DockModule.FOOTBALL->saved.football
+        }
+        fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
+        fun draw(){
+            tabs.removeAllViews();stage.removeAllViews();controls.removeAllViews()
+            ProductivityLogic.names.forEachIndexed{i,title->
+                tabs.addView(Button(this).apply{text=title;isEnabled=i!=page;setOnClickListener{page=i;chosen=null;draw()}},LinearLayout.LayoutParams(0,-2,1f))
             }
+            val group=ProductivityLogic.groups[page]
+            val placement=DashboardLayout.place(order,right,group)
+            fun column(title:String,list:List<DockModule>){
+                val col=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(4),0,dp(4),0)}
+                col.addView(TextView(this).apply{text=title;setTextColor(Color.LTGRAY);gravity=Gravity.CENTER;textSize=12f})
+                if(list.isEmpty())col.addView(TextView(this).apply{text="Vazia";gravity=Gravity.CENTER;setPadding(0,dp(12),0,dp(12))})
+                list.forEach{m->
+                    val size=sizes[m] ?: 100
+                    val item=TextView(this).apply{
+                        text=m.title+" · "+size+"%"+(if(enabled(m))"" else " · desativado")
+                        textSize=13f*size/100f;setTextColor(if(enabled(m))Color.WHITE else Color.LTGRAY)
+                        setPadding(dp(8),dp(9),dp(8),dp(9))
+                        background=android.graphics.drawable.GradientDrawable().apply{
+                            setColor(if(chosen==m)Color.rgb(36,61,93) else Color.rgb(24,31,42))
+                            cornerRadius=dp(7).toFloat()
+                            setStroke(dp(1),if(chosen==m)Color.rgb(134,184,255) else Color.rgb(60,69,81))
+                        }
+                        setOnClickListener{chosen=m;draw()}
+                    }
+                    col.addView(item,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+                }
+                stage.addView(col,LinearLayout.LayoutParams(0,-2,1f))
+            }
+            column("ESQUERDA",placement.left);column("DIREITA",placement.right)
+            val m=chosen ?: return
+            if(m !in group)return
+            val current=if(m in right)placement.right else placement.left
+            val pos=current.indexOf(m)
+            controls.addView(TextView(this).apply{text=m.title+" · "+(if(m in right)"Direita" else "Esquerda");textSize=18f;setPadding(0,dp(10),0,0)})
+            val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+            fun action(title:String,enabled:Boolean=true,run:()->Unit){
+                actions.addView(Button(this).apply{text=title;isEnabled=enabled;setOnClickListener{run();draw()}},LinearLayout.LayoutParams(0,-2,1f))
+            }
+            action("↑ Subir",pos>0){order=DashboardLayout.move(order,m,current,-1)}
+            action("↓ Descer",pos<current.lastIndex){order=DashboardLayout.move(order,m,current,1)}
+            action(if(m in right)"← Esquerda" else "Direita →"){if(m in right)right.remove(m) else right.add(m)}
+            controls.addView(actions)
+            val sizeLabel=TextView(this).apply{text="Tamanho do texto: "+(sizes[m] ?: 100)+"%"}
+            controls.addView(sizeLabel)
+            controls.addView(SeekBar(this).apply{
+                max=50;progress=(sizes[m] ?: 100)-75
+                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                    override fun onStartTrackingTouch(seekBar:SeekBar?)=Unit
+                    override fun onStopTrackingTouch(seekBar:SeekBar?){draw()}
+                    override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean){sizes[m]=progress+75;sizeLabel.text="Tamanho do texto: "+(progress+75)+"%"}
+                })
+            })
+            controls.addView(TextView(this).apply{text="Relógio e expediente compartilham posição e tamanho entre os painéis.";textSize=12f})
         }
         draw()
-        val scroll = ScrollView(this).apply { addView(body) }
-        AlertDialog.Builder(this).setTitle("Organizar dashboard").setView(scroll)
-            .setPositiveButton("Salvar") { _,_ ->
-                val edit = prefs.edit().putString("module_order",order.joinToString(","){it.name})
-                DockModule.entries.forEach { edit.putBoolean("right_"+it.name,it in right).putInt("size_"+it.name,sizes[it] ?: 100) }
-                edit.apply(); applySettings()
-            }
-            .setNeutralButton("Restaurar padrão") { _,_ ->
-                val edit = prefs.edit().remove("module_order")
-                DockModule.entries.forEach { edit.remove("right_"+it.name).remove("size_"+it.name) }
-                edit.apply(); applySettings()
-            }.setNegativeButton("Cancelar",null).show()
+        val dialog=AlertDialog.Builder(this).setTitle("Organizar painéis").setView(ScrollView(this).apply{addView(body)})
+            .setPositiveButton("Salvar"){_,_->
+                val edit=prefs.edit().putString("module_order",order.joinToString(","){it.name})
+                DockModule.entries.forEach{edit.putBoolean("right_"+it.name,it in right).putInt("size_"+it.name,sizes[it] ?: 100)}
+                edit.apply();applySettings()
+            }.setNeutralButton("Restaurar padrão",null).setNegativeButton("Cancelar",null).create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{
+            order=DashboardLayout.defaultOrder;right.clear();right.addAll(DashboardLayout.defaultRight);sizes.clear();draw()
+        }}
+        dialog.show();dialog.window?.setLayout(-1,-1)
     }
     private inner class SettingsForm(val body: LinearLayout) {
         val writers = mutableListOf<(SharedPreferences.Editor) -> Unit>()

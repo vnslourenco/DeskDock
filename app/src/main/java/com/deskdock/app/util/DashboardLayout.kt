@@ -10,6 +10,14 @@ data class Placement(val left: List<DockModule>, val right: List<DockModule>)
 
 object DashboardLayout {
     val defaultOrder = DockModule.entries.toList()
+    val defaultRight = setOf(DockModule.AGENDA,DockModule.FX,DockModule.WORK,DockModule.NOTES,DockModule.TIMER,DockModule.RSS,DockModule.FOOTBALL)
+    fun move(order:List<DockModule>,module:DockModule,visibleColumn:List<DockModule>,delta:Int):List<DockModule>{
+        val at=visibleColumn.indexOf(module);if(at<0)return order
+        val target=visibleColumn.getOrNull(at+delta) ?: return order
+        val result=order.toMutableList();val a=result.indexOf(module);val b=result.indexOf(target)
+        if(a<0 || b<0)return order
+        result[a]=target;result[b]=module;return result
+    }
     fun order(raw: String?): List<DockModule> {
         val parsed = raw.orEmpty().split(",").mapNotNull { token -> DockModule.entries.firstOrNull { it.name == token } }.distinct()
         return parsed + defaultOrder.filterNot { it in parsed }
