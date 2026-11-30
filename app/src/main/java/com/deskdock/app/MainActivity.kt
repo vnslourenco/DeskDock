@@ -1,287 +1,206 @@
 package com.deskdock.app
 
-import android.database.ContentObserver
-import android.provider.CalendarContract
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.Intent
-import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.drawable.GradientDrawable
-import android.location.Geocoder
-import android.os.BatteryManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.text.InputType
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.CheckBox
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.annotation.OptIn
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.rtsp.RtspMediaSource
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
-import com.deskdock.app.data.CalendarRepository
-import com.deskdock.app.data.LocationRepository
-import com.deskdock.app.data.WeatherRepository
-import com.deskdock.app.model.BatteryInfo
-import com.deskdock.app.model.WeatherSnapshot
+import android.widget.*
+import com.deskdock.app.data.DashboardController
+import com.deskdock.app.data.DockSettings
+import com.deskdock.app.model.ServiceStatus
+import com.deskdock.app.ui.CameraSession
 import com.deskdock.app.ui.DockView
-import java.util.Locale
-import kotlin.math.min
+import com.deskdock.app.util.Agenda
+import kotlinx.coroutines.*
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-@OptIn(UnstableApi::class)
 class MainActivity : Activity() {
-    private lateinit var dockView: DockView
-    private lateinit var root: FrameLayout
-    private lateinit var cameraFrame: FrameLayout
-    private lateinit var playerView: PlayerView
-    private lateinit var cameraStatus: TextView
-    private lateinit var cameraClose: View
-    private lateinit var calendarRepo: CalendarRepository
-    private lateinit var locationRepo: LocationRepository
-    private val weatherRepo = WeatherRepository()
-    private val handler = Handler(Looper.getMainLooper())
-
-    private var player: ExoPlayer? = null
-    private var cameraActive = false
-    private var cameraUsingTcp = false
-    private var dailyForecastVisible = false
     private val prefs by lazy { getSharedPreferences("deskdock", MODE_PRIVATE) }
-
-    private val tick = object : Runnable {
-        override fun run() { dockView.setNow(System.currentTimeMillis()); handler.postDelayed(this, 1000) }
-    }
-    private val shift = object : Runnable {
-        override fun run() { dockView.shiftForBurnInProtection(); handler.postDelayed(this, 90_000) }
-    }
-    private val refresh = object : Runnable {
-        override fun run() { refreshAll(); handler.postDelayed(this, 30 * 60_000L) }
-    }
-    private val forecastSwitch = object : Runnable {
-        override fun run() {
-            dailyForecastVisible = !dailyForecastVisible
-            dockView.setForecastModeDaily(dailyForecastVisible)
-            val seconds = if (dailyForecastVisible) prefs.getInt("daily_seconds", 30) else prefs.getInt("hourly_seconds", 60)
-            handler.postDelayed(this, seconds.coerceIn(10, 300) * 1000L)
-        }
-    }
-    private val calendarRefresh = object : Runnable {
-        override fun run() { refreshCalendar(); refreshBattery(); handler.postDelayed(this, 60_000L) }
-    }
-    private val calendarChanged = Runnable { refreshCalendar() }
-    private val calendarObserver = object : ContentObserver(handler) {
-        override fun onChange(selfChange: Boolean) {
-            handler.removeCallbacks(calendarChanged)
-            handler.postDelayed(calendarChanged, 500L)
-        }
-    }
-    private var observingCalendar = false
-    private fun observeCalendar() {
-        if (!observingCalendar && checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED) {
-            observingCalendar = runCatching {
-                contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendarObserver)
-                true
-            }.getOrDefault(false)
-        }
-    }
-    private val cameraAutoOff = Runnable { if (cameraActive) stopCamera(true) }
+    private lateinit var settings: DockSettings
+    private lateinit var controller: DashboardController
+    private lateinit var dashboard: DockView
+    private lateinit var camera: CameraSession
+    private var uiScope: CoroutineScope? = null
+    private var forecastJob: Job? = null
+    private var lastBrightness = -1f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        enterImmersive()
-        calendarRepo = CalendarRepository(this)
-        locationRepo = LocationRepository(this)
-
-        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        dockView = DockView(this).apply {
-            onRefreshRequested = { refreshAll() }
-            onSettingsRequested = { showSettingsDialog() }
-            onCameraRequested = { if(cameraActive) stopCamera(true) else openCameraSession() }
-            onCameraSettingsRequested = { showCameraConfigDialog() }
+        settings = DockSettings.read(prefs)
+        controller = DashboardController(applicationContext)
+        dashboard = DockView(this).apply {
+            onRefreshRequested = { controller.refreshAll() }
+            onSettingsRequested = { settingsMenu() }
+            onCameraRequested = { openCamera() }
+            onDiagnosticsRequested = { diagnostics() }
         }
-        root.addView(dockView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        createCameraOverlay()
+        camera = CameraSession(this) { controller.camera(it) }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(dashboard, FrameLayout.LayoutParams(-1,-1))
+            addView(camera, FrameLayout.LayoutParams(-1,-1))
+        }
         setContentView(root)
-        root.post { positionCameraOverlay() }
-
-        applyPreferences()
+        enterImmersive()
         requestNeededPermissions()
-        refreshAll()
-        handler.post(tick)
-        handler.post(shift)
-        handler.post(refresh)
-
-        showCameraIdle()
     }
-
-    override fun onResume(){super.onResume();enterImmersive();observeCalendar();handler.removeCallbacks(calendarRefresh);handler.post(calendarRefresh)}
-    override fun onPause(){handler.removeCallbacks(calendarRefresh);handler.removeCallbacks(calendarChanged);if(observingCalendar){contentResolver.unregisterContentObserver(calendarObserver);observingCalendar=false};if(cameraActive)stopCamera(true);super.onPause()}
-    override fun onDestroy(){handler.removeCallbacksAndMessages(null);releasePlayer();super.onDestroy()}
-
-    private fun createCameraOverlay(){
-        cameraFrame=FrameLayout(this).apply{
-            visibility=View.GONE
-            elevation=24f
-            background=GradientDrawable().apply{setColor(Color.rgb(3,4,7));cornerRadius=24f;setStroke(2,Color.rgb(72,82,140))}
-            clipToOutline=true
-        }
-        playerView=PlayerView(this).apply{
-            useController=false
-            resizeMode=AspectRatioFrameLayout.RESIZE_MODE_FIT
-            setShutterBackgroundColor(Color.BLACK)
-        }
-        cameraStatus=TextView(this).apply{
-            setTextColor(Color.rgb(232,232,238));textSize=18f;gravity=Gravity.CENTER;setPadding(20,20,20,20)
-        }
-        cameraClose=object:View(this){
-            private val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;strokeCap=Paint.Cap.ROUND}
-            override fun onDraw(canvas:Canvas){super.onDraw(canvas);val d=min(width,height).toFloat();p.strokeWidth=(d*.075f).coerceAtLeast(2.5f);val i=d*.32f;canvas.drawLine(i,i,width-i,height-i,p);canvas.drawLine(width-i,i,i,height-i,p)}
-        }.apply{
-            background=GradientDrawable().apply{setColor(Color.argb(220,12,12,16));shape=GradientDrawable.OVAL;setStroke(1,Color.rgb(90,90,105))}
-            setOnClickListener{stopCamera(true)}
-        }
-        cameraFrame.addView(playerView,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT))
-        cameraFrame.addView(cameraStatus,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT))
-        cameraFrame.addView(cameraClose,FrameLayout.LayoutParams(54,54,Gravity.TOP or Gravity.END).apply{topMargin=12;rightMargin=12})
-        root.addView(cameraFrame)
+    override fun onResume() {
+        super.onResume()
+        enterImmersive()
+        settings = DockSettings.read(prefs)
+        controller.start()
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        uiScope = s
+        s.launch { controller.state.collect { state -> dashboard.render(state,settings); brightness(state.now) } }
+        s.launch { while(isActive) { delay(90_000L); dashboard.shiftForBurnInProtection(settings.shift) } }
+        restartForecast()
     }
-
-    private fun positionCameraOverlay(){
-        cameraFrame.layoutParams=FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT)
+    override fun onPause() {
+        camera.stopSession()
+        uiScope?.cancel(); uiScope = null; forecastJob = null
+        controller.stop()
+        super.onPause()
     }
-
-    private fun showCameraIdle(){
-        cameraActive=false;cameraUsingTcp=false;dockView.setCameraLive(false);cameraFrame.visibility=View.GONE;cameraStatus.visibility=View.VISIBLE;cameraStatus.text="";playerView.visibility=View.INVISIBLE
+    override fun onDestroy() {
+        camera.stopSession(); super.onDestroy()
     }
-
-    private fun showCameraConfigDialog(){
-        val input=EditText(this).apply{
-            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setSingleLine(true)
-            setText(prefs.getString("camera_rtsp_url","rtsp://admin:@192.168.0.138:554/cam/realmonitor?channel=1&subtype=1"))
-            setSelection(text.length)
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus) enterImmersive() }
+    @Deprecated("Legacy back handling for Android 8 compatibility")
+    override fun onBackPressed() { if(camera.isOpen()) camera.stopSession() else super.onBackPressed() }
+    private fun brightness(now: Long) {
+        val hour = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).hour
+        val value = (if(Agenda.workTime(hour,settings.start,settings.end)) settings.dayBrightness else settings.nightBrightness)/100f
+        if (value != lastBrightness) { lastBrightness = value; window.attributes = window.attributes.apply { screenBrightness = value } }
+    }
+    private fun restartForecast() {
+        forecastJob?.cancel(); dashboard.toggleForecast(false)
+        if(settings.alternate) forecastJob = uiScope?.launch {
+            while(isActive) {
+                delay(settings.hourlySeconds*1000L); dashboard.toggleForecast(true)
+                delay(settings.dailySeconds*1000L); dashboard.toggleForecast(false)
+            }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Câmera RTSP")
-            .setMessage("Cole a URL RTSP completa. Ela fica salva somente neste aparelho.")
-            .setView(input)
-            .setPositiveButton("Salvar"){_,_->stopCamera(false);prefs.edit().putString("camera_rtsp_url",input.text.toString().trim()).apply();showCameraIdle()}
-            .setNegativeButton("Cancelar",null)
-            .show()
     }
-
-    private fun showSettingsDialog(){
-        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(42,12,42,0)}
-        fun check(label:String,key:String,def:Boolean):CheckBox=CheckBox(this).apply{text=label;isChecked=prefs.getBoolean(key,def);box.addView(this)}
-        val uv=check("Mostrar índice UV","show_uv",true)
-        val air=check("Mostrar qualidade do ar","show_air",true)
-        val sun=check("Mostrar nascer/pôr do sol","show_sun",true)
-        val countdown=check("Contagem regressiva nos 60 min finais","show_countdown",true)
-        fun numeric(label:String,key:String,def:Int):EditText{
-            box.addView(TextView(this).apply{text=label;setPadding(0,10,0,2)})
-            return EditText(this).apply{inputType=InputType.TYPE_CLASS_NUMBER;setText(prefs.getInt(key,def).toString());setSingleLine(true);box.addView(this)}
+    private fun applySettings() {
+        settings = DockSettings.read(prefs)
+        dashboard.render(controller.state.value,settings,true)
+        if(!settings.shift) dashboard.shiftForBurnInProtection(false)
+        brightness(System.currentTimeMillis()); restartForecast()
+    }
+    private fun openCamera() {
+        val url = prefs.getString("camera_rtsp_url",null).orEmpty().trim()
+        if (url.isBlank()) { cameraConfig(); return }
+        if (!url.startsWith("rtsp://",true)) { cameraConfig(); return }
+        camera.open(url,settings.cameraSeconds)
+    }
+    private fun cameraConfig() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(prefs.getString("camera_rtsp_url","")); hint = "rtsp://…"
         }
-        val cam=numeric("Tempo da câmera (segundos)","camera_seconds",30)
-        val hrs=numeric("Próximas horas (segundos)","hourly_seconds",60)
-        val days=numeric("Próximos dias (segundos)","daily_seconds",30)
-        AlertDialog.Builder(this).setTitle("DeskDock · Configurações").setView(box).setPositiveButton("Salvar"){_,_->
-            prefs.edit()
-                .putBoolean("show_uv",uv.isChecked).putBoolean("show_air",air.isChecked).putBoolean("show_sun",sun.isChecked).putBoolean("show_countdown",countdown.isChecked)
-                .putInt("camera_seconds",cam.text.toString().toIntOrNull()?.coerceIn(10,300)?:30)
-                .putInt("hourly_seconds",hrs.text.toString().toIntOrNull()?.coerceIn(10,300)?:60)
-                .putInt("daily_seconds",days.text.toString().toIntOrNull()?.coerceIn(10,300)?:30).apply()
-            applyPreferences();handler.removeCallbacks(forecastSwitch);handler.postDelayed(forecastSwitch,prefs.getInt("hourly_seconds",60)*1000L)
+        val dialog = AlertDialog.Builder(this).setTitle("Endereço RTSP")
+            .setMessage("O endereço e suas credenciais ficam neste aparelho.")
+            .setView(input).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null).create()
+        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val url = input.text.toString().trim()
+            if(url.isNotEmpty() && !url.startsWith("rtsp://",true)) input.error = "Informe uma URL RTSP"
+            else { camera.stopSession(); prefs.edit().putString("camera_rtsp_url",url).apply(); dialog.dismiss() }
+        } }
+        dialog.show()
+    }
+    private fun settingsMenu() {
+        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmera RTSP","Diagnóstico e permissões")
+        AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
+            .setItems(categories) { _, which -> when(which) {
+                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true) }
+                1 -> form(categories[1]) {
+                    check("Modo noturno automático","night_mode",true)
+                    check("Descanso fora do expediente","rest_mode",false)
+                    check("Deslocamento contra retenção","pixel_shift",true)
+                    number("Início do expediente (0–23)","work_start",8,0,23)
+                    number("Fim do expediente (0–23)","work_end",18,0,23)
+                    number("Brilho de dia (%)","day_brightness",65,5,100)
+                    number("Brilho fora do expediente (%)","night_brightness",15,1,100)
+                    choice("Cor de destaque","accent",arrayOf("Verde água","Azul","Âmbar"))
+                }
+                2 -> form(categories[2]) {
+                    check("Contagem regressiva","show_countdown",true)
+                    check("Qualidade do ar","show_air",true)
+                    check("Índice UV","show_uv",true)
+                    check("Nascer e pôr do sol","show_sun",true)
+                    check("Alternar previsões automaticamente","forecast_alternate",false)
+                    number("Previsão horária (segundos)","hourly_seconds",60,10,300)
+                    number("Previsão diária (segundos)","daily_seconds",30,10,300)
+                }
+                3 -> AlertDialog.Builder(this).setTitle("Câmera RTSP").setItems(arrayOf("Endereço da câmera","Tempo de exibição")) { _, item ->
+                    if(item == 0) cameraConfig() else form("Tempo de exibição") { number("Retorno ao painel (segundos)","camera_seconds",30,10,300) }
+                }.setNegativeButton("Fechar",null).show()
+                4 -> diagnostics()
+            } }.setNegativeButton("Fechar",null).show()
+    }
+    private inner class SettingsForm(val body: LinearLayout) {
+        val writers = mutableListOf<(SharedPreferences.Editor) -> Unit>()
+        fun check(title: String,key: String,default: Boolean) {
+            val field = CheckBox(this@MainActivity).apply { text = title; isChecked = prefs.getBoolean(key,default) }
+            body.addView(field); writers.add { it.putBoolean(key,field.isChecked) }
+        }
+        fun number(title: String,key: String,default: Int,min: Int,max: Int) {
+            body.addView(TextView(this@MainActivity).apply { text = title })
+            val field = EditText(this@MainActivity).apply { inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(); setText(prefs.getInt(key,default).toString()) }
+            body.addView(field); writers.add { it.putInt(key,field.text.toString().toIntOrNull()?.coerceIn(min,max) ?: default) }
+        }
+        fun choice(title: String,key: String,options: Array<String>) {
+            body.addView(TextView(this@MainActivity).apply { text = title })
+            val field = Spinner(this@MainActivity).apply {
+                adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options)
+                setSelection(prefs.getInt(key,0).coerceIn(options.indices))
+            }
+            body.addView(field); writers.add { it.putInt(key,field.selectedItemPosition) }
+        }
+    }
+    private fun form(title: String,build: SettingsForm.() -> Unit) {
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32,8,32,12) }
+        val builder = SettingsForm(body).apply(build)
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Salvar") { _,_ ->
+            val edit = prefs.edit(); builder.writers.forEach { it(edit) }; edit.apply(); applySettings()
         }.setNegativeButton("Cancelar",null).show()
     }
-
-    private fun applyPreferences(){dockView.setInfoOptions(prefs.getBoolean("show_uv",true),prefs.getBoolean("show_air",true),prefs.getBoolean("show_sun",true),prefs.getBoolean("show_countdown",true))}
-
-    private fun openCameraSession(){
-        val url=prefs.getString("camera_rtsp_url",null)?.trim().orEmpty()
-        if(url.isBlank()){showCameraConfigDialog();return}
-        cameraActive=true;cameraUsingTcp=false;dockView.setCameraLive(false)
-        cameraFrame.visibility=View.VISIBLE;cameraFrame.alpha=0f;cameraFrame.animate().alpha(1f).setDuration(250).start()
-        handler.removeCallbacks(cameraAutoOff);handler.postDelayed(cameraAutoOff,30_000L)
-        startCameraTransport(false)
-    }
-
-    private fun startCameraTransport(forceTcp:Boolean){
-        val url=prefs.getString("camera_rtsp_url",null)?.trim().orEmpty();if(url.isBlank()||!cameraActive)return
-        releasePlayer();cameraUsingTcp=forceTcp;cameraFrame.visibility=View.VISIBLE;cameraStatus.visibility=View.VISIBLE;cameraStatus.text=if(forceTcp)"Conectando câmera · TCP…"else"Conectando câmera…";playerView.visibility=View.VISIBLE
-        val exo=ExoPlayer.Builder(this).build().also{p->
-            player=p;playerView.player=p;p.volume=0f;p.repeatMode=Player.REPEAT_MODE_ONE
-            p.addListener(object:Player.Listener{
-                override fun onPlaybackStateChanged(playbackState:Int){if(playbackState==Player.STATE_READY&&cameraActive){cameraStatus.visibility=View.GONE;dockView.setCameraLive(true)}}
-                override fun onPlayerError(error:PlaybackException){
-                    if(!cameraActive)return;dockView.setCameraLive(false)
-                    if(!cameraUsingTcp){cameraStatus.visibility=View.VISIBLE;cameraStatus.text="Tentando modo TCP…";handler.postDelayed({if(cameraActive)startCameraTransport(true)},600L)}
-                    else{val detail=error.cause?.message?.lineSequence()?.firstOrNull()?.take(52)?:error.errorCodeName;handler.removeCallbacks(cameraAutoOff);releasePlayer();cameraActive=false;cameraUsingTcp=false;cameraStatus.visibility=View.VISIBLE;cameraStatus.text="Câmera indisponível\n$detail\n\nToque no botão para tentar novamente";playerView.visibility=View.INVISIBLE;dockView.setCameraLive(false)}
-                }
-            })
+    private fun diagnostics() {
+        val s = controller.state.value
+        fun format(status: ServiceStatus): String {
+            val stamp = status.updated?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm:ss")) } ?: "Nunca"
+            return stamp + if(status.loading) " · atualizando" else if(status.error != null) " · " + status.error else ""
         }
-        runCatching{
-            val item=MediaItem.fromUri(url);val factory=RtspMediaSource.Factory().setTimeoutMs(10_000);if(forceTcp)factory.setForceUseRtpTcp(true)
-            exo.setMediaSource(factory.createMediaSource(item));exo.prepare();exo.playWhenReady=true
-        }.onFailure{
-            handler.removeCallbacks(cameraAutoOff);releasePlayer();cameraActive=false;dockView.setCameraLive(false);cameraStatus.visibility=View.VISIBLE;cameraStatus.text="URL RTSP inválida\n${it.message.orEmpty().take(52)}";playerView.visibility=View.INVISIBLE
-        }
+        val message = "Agenda: " + format(s.calendar) + "\n" + s.calendarSource +
+            "\n\nClima: " + format(s.weatherStatus) + "\n" + s.location +
+            "\n\nBateria: " + format(s.batteryStatus) + "\nCâmera: " + format(s.cameraStatus) +
+            "\n\nCalendário: " + if(checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED) "permitido" else "sem permissão"
+        AlertDialog.Builder(this).setTitle("Diagnóstico dos serviços").setMessage(message)
+            .setPositiveButton("Atualizar tudo") { _,_ -> controller.refreshAll() }
+            .setNeutralButton("Permissões") { _,_ -> requestNeededPermissions() }
+            .setNegativeButton("Fechar",null).show()
     }
-
-    private fun stopCamera(showIdle:Boolean){
-        handler.removeCallbacks(cameraAutoOff);cameraActive=false;cameraUsingTcp=false;dockView.setCameraLive(false);releasePlayer()
-        if(showIdle){cameraFrame.animate().alpha(0f).setDuration(180).withEndAction{showCameraIdle()}.start()}else showCameraIdle()
+    private fun requestNeededPermissions() {
+        val missing = listOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.READ_CALENDAR)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if(missing.isNotEmpty()) requestPermissions(missing.toTypedArray(),42)
     }
-    private fun releasePlayer(){playerView.player=null;player?.stop();player?.release();player=null}
-
-    private fun requestNeededPermissions(){
-        val p=mutableListOf<String>()
-        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)p+=Manifest.permission.ACCESS_FINE_LOCATION
-        if(checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED)p+=Manifest.permission.ACCESS_COARSE_LOCATION
-        if(checkSelfPermission(Manifest.permission.READ_CALENDAR)!=PackageManager.PERMISSION_GRANTED)p+=Manifest.permission.READ_CALENDAR
-        if(p.isNotEmpty())requestPermissions(p.toTypedArray(),42)
+    override fun onRequestPermissionsResult(requestCode: Int,permissions: Array<out String>,grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode == 42) controller.refreshAll()
     }
-    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){super.onRequestPermissionsResult(requestCode,permissions,grantResults);if(requestCode==42){observeCalendar();refreshAll()}}
-    private fun refreshAll(){refreshBattery();refreshCalendar();refreshWeather()}
-    private fun refreshBattery(){val i=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))?:return;val level=i.getIntExtra(BatteryManager.EXTRA_LEVEL,0);val scale=i.getIntExtra(BatteryManager.EXTRA_SCALE,100);val plugged=i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;dockView.setBattery(BatteryInfo((level*100f/scale).toInt(),plugged))}
-
-    private fun refreshCalendar(){
-        val allowed=checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED;dockView.setCalendarPermission(allowed)
-        if(!allowed){dockView.setCalendarStatus("Permita acesso ao calendário");return dockView.setEvents(emptyList())}
-        dockView.setCalendarStatus("Atualizando agenda…")
-        Thread{
-            val state=runCatching{calendarRepo.loadState(8)}.getOrNull()
-            runOnUiThread{
-                if(state==null){dockView.setCalendarStatus("Não foi possível ler a agenda")}
-                else{dockView.setEvents(state.events);val source=state.calendarNames.take(2).joinToString(" · ");dockView.setCalendarStatus(when{state.visibleCalendars==0->"Nenhum calendário visível no Android";state.events.isEmpty()&&source.isNotBlank()->"Sem mais compromissos hoje · $source";state.events.isEmpty()->"Sem mais compromissos hoje";else->"${state.visibleCalendars} calendário(s) · $source"})}
-            }
-        }.start()
+    private fun enterImmersive() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
     }
-
-    private fun refreshWeather(){
-        dockView.setWeatherLoading(true)
-        locationRepo.getCurrent{c->
-            if(c==null){dockView.setLocationLabel("São Paulo · fallback");weatherRepo.fetch(-23.5505,-46.6333){applyWeatherResult(it)};return@getCurrent}
-            val precision=if(c.accuracyMeters>0)" · ±${c.accuracyMeters.toInt()} m"else""
-            dockView.setLocationLabel("Local atual$precision");resolveLocationLabel(c.latitude,c.longitude,precision);weatherRepo.fetch(c.latitude,c.longitude){applyWeatherResult(it)}
-        }
-    }
-    private fun applyWeatherResult(result:Result<WeatherSnapshot>){dockView.setWeatherLoading(false);result.onSuccess{dockView.setWeather(it)};result.onFailure{dockView.setWeatherError()}}
-    private fun resolveLocationLabel(latitude:Double,longitude:Double,precision:String){Thread{val label=runCatching{@Suppress("DEPRECATION") val address=Geocoder(this,Locale("pt","BR")).getFromLocation(latitude,longitude,1)?.firstOrNull();address?.subLocality?:address?.locality?:address?.subAdminArea?:"Local atual"}.getOrDefault("Local atual");runOnUiThread{dockView.setLocationLabel("$label$precision")}}.start()}
-    private fun enterImmersive(){@Suppress("DEPRECATION") window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE}
 }
