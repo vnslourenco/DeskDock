@@ -7,6 +7,8 @@ import android.content.res.ColorStateList
 import com.deskdock.app.util.DockModule
 import com.deskdock.app.util.DashboardLayout
 import com.deskdock.app.util.DashboardMode
+import com.deskdock.app.util.WorkSchedule
+import com.deskdock.app.util.ExtraLogic
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -26,6 +28,12 @@ class DockView(context: Context) : FrameLayout(context) {
     var onSettingsRequested: (() -> Unit)? = null
     var onCameraRequested: (() -> Unit)? = null
     var onDiagnosticsRequested: (() -> Unit)? = null
+    var onRadarRequested: (() -> Unit)?=null
+    var onTimerRequested: (() -> Unit)?=null
+    var onHolidaysRequested: (() -> Unit)?=null
+    private var timerText:TextView?=null
+    private var timerValue="Pronto · toque para iniciar"
+    fun updateTimer(value:String) { timerValue=value; if(timerText?.text?.toString()!=value) timerText?.text=value }
     private val locale = Locale("pt", "BR")
     private val zone get() = ZoneId.systemDefault()
     private val shell = column()
@@ -106,7 +114,7 @@ class DockView(context: Context) : FrameLayout(context) {
     fun render(s: DashboardState, prefs: DockSettings, force: Boolean = false) {
         if (!force && s == lastState && prefs == lastSettings) return
         val time = Instant.ofEpochMilli(s.now).atZone(zone)
-        val working = Agenda.workTime(time.hour, prefs.start, prefs.end)
+        val working = prefs.working(time)
         val night = prefs.night && !working
         foreground = if (night) Color.rgb(175,181,190) else Color.rgb(236,239,244)
         muted = if (night) Color.rgb(119,128,139) else Color.rgb(154,166,180)
@@ -125,8 +133,9 @@ class DockView(context: Context) : FrameLayout(context) {
         mode = newMode
         moduleScale = 1f
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
-        val rebuildHeader = force || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { Agenda.workTime(Instant.ofEpochMilli(it).atZone(zone).hour,prefs.start,prefs.end) } != working
+        val rebuildHeader = force || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
         lastState = s; lastSettings = prefs
+        timerText=null
         if (prefs.rest && !working) {
             shell.visibility = GONE; restScreen.visibility = VISIBLE; restScreen.removeAllViews()
             val clock = label(time.format(DateTimeFormatter.ofPattern("HH:mm")),76f,foreground).apply { gravity = Gravity.CENTER }
@@ -139,7 +148,8 @@ class DockView(context: Context) : FrameLayout(context) {
             header.removeAllViews()
             val brand = column()
             add(brand, label("DESKDOCK",14f,accent,true).apply { letterSpacing = .16f })
-            add(brand,label(if (working) "Painel de trabalho" else "Fora do expediente",11f,muted),3)
+            val hot=prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold
+            add(brand,label(if(hot) "Atenção: bateria quente" else if (working) "Painel de trabalho" else "Fora do expediente",11f,if(hot) Color.rgb(245,151,122) else muted),3)
             weighted(header,brand,1f)
             if (prefs.battery) {
                 val b = s.battery
@@ -152,7 +162,7 @@ class DockView(context: Context) : FrameLayout(context) {
             header.addView(action("Status") { onDiagnosticsRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
             header.addView(action("Ajustes") { onSettingsRequested?.invoke() })
         }
-        val enabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA) }
+        val enabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER) }
         val placement = DashboardLayout.place(prefs.order,prefs.rightModules,enabled)
         val signature = PlacementSignature(prefs.order,prefs.rightModules,prefs.weather,prefs.agenda,newMode)
         val changed = layoutSignature != signature
@@ -176,10 +186,18 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.CLOCK -> {
                     add(parent,label(time.format(DateTimeFormatter.ofPattern("HH:mm")),if(focused) 57f else 72f,foreground).apply { typeface = Typeface.create("sans-serif-light",Typeface.NORMAL) })
                     add(parent,label(time.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM",locale)).replaceFirstChar { it.uppercase(locale) },18f,muted))
+                    if(prefs.holidays) {
+                        val holiday=WorkSchedule.holiday(time.toLocalDate(),prefs.spHolidays)
+                        val next=(WorkSchedule.holidays(time.year,prefs.spHolidays)+WorkSchedule.holidays(time.year+1,prefs.spHolidays)).firstOrNull{!it.date.isBefore(time.toLocalDate())}
+                        val message=holiday?.let{"Feriado · "+it.name} ?: next?.let{"Próximo feriado · "+it.date.format(DateTimeFormatter.ofPattern("dd/MM"))+" · "+it.name} ?: "Feriados"
+                        add(parent,label(message,11f,if(holiday!=null) accent else muted).apply{setOnClickListener{onHolidaysRequested?.invoke()}},4)
+                    }
                 }
                 DockModule.WEATHER -> weather(parent,current,prefs)
                 DockModule.FORECAST -> forecast(parent,current.weather,prefs)
                 DockModule.AGENDA -> agenda(parent,current,prefs,validDate,focused)
+                DockModule.FX -> exchange(parent,current)
+                DockModule.TIMER -> timer(parent)
             }
             moduleScale = 1f
         }
@@ -191,6 +209,26 @@ class DockView(context: Context) : FrameLayout(context) {
             body.animate().cancel(); body.alpha = .78f
             body.animate().alpha(1f).setDuration(220).start()
         } else if(!prefs.animations) { body.animate().cancel(); body.alpha = 1f }
+    }
+    private fun exchange(parent:LinearLayout,s:DashboardState) {
+        val c=card(parent)
+        add(c,heading("DÓLAR  /  USD-BRL"))
+        val q=s.exchange
+        add(c,label(q?.let{"R$ "+String.format(locale,"%.4f",it.bid)} ?: "—",27f,foreground,true),4)
+        val stale=q!=null && (s.now-q.sourceMillis>30*60_000L || s.exchangeStatus.error!=null)
+        val source=q?.let{Instant.ofEpochMilli(it.sourceMillis).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))}
+        add(c,label(when{
+            stale -> "Última cotação · "+source
+            q!=null -> "Compra · "+source
+            s.exchangeStatus.loading -> "Atualizando…"
+            else -> "Cotação indisponível"
+        }+" · AwesomeAPI",11f,if(stale) Color.rgb(232,174,111) else muted),4)
+    }
+    private fun timer(parent:LinearLayout) {
+        val c=card(parent)
+        add(c,heading("TEMPORIZADOR"))
+        timerText=label(timerValue,23f,foreground,true).also{add(c,it,5)}
+        c.setOnClickListener{onTimerRequested?.invoke()}
     }
     private fun degree(value: Int?) = value?.let { "$it°" } ?: "—"
     private fun percent(value: Int?) = value?.let { "$it%" } ?: "—"
@@ -236,6 +274,11 @@ class DockView(context: Context) : FrameLayout(context) {
             else -> "Aguardando dados meteorológicos"
         }
         add(c,label(text,11f,if(stale || s.weatherStatus.error != null) Color.rgb(232,174,111) else muted),5)
+        if(prefs.rainAlert && w!=null && !stale) {
+            val warning=ExtraLogic.heavyRain(w.hourly,s.now)
+            if(warning!=null) add(c,label("Previsão de chuva forte / trovoadas · "+warning.hour,14f,Color.rgb(245,174,112),true),5)
+        }
+        if(prefs.radar) add(c,action("Abrir radar de chuva"){onRadarRequested?.invoke()},5)
     }
     private fun forecast(parent: LinearLayout,w: WeatherSnapshot?,prefs: DockSettings) {
         val forecast = card(parent)

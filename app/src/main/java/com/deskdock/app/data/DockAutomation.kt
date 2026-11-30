@@ -19,12 +19,12 @@ object DockAutomation {
     private const val CHANNEL="deskdock_alerts"
     fun prefs(c:Context)=c.getSharedPreferences("deskdock",Context.MODE_PRIVATE)
     fun admin(c:Context)=ComponentName(c,DockAdminReceiver::class.java)
-    fun adminEnabled(c:Context)=c.getSystemService(DevicePolicyManager::class.java).isAdminActive(admin(c))
-    fun exactAllowed(c:Context)=Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+    fun adminEnabled(c:Context)=c.getSystemService(DevicePolicyManager::class.java)?.isAdminActive(admin(c))==true
+    fun exactAllowed(c:Context)=Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms()==true
     private fun pending(c:Context,action:String)=PendingIntent.getBroadcast(c,if(action==WAKE) 51 else 52,
         Intent(c,DockAlarmReceiver::class.java).setAction(action),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     private fun schedule(c:Context,action:String,at:Long?) {
-        val alarm=c.getSystemService(AlarmManager::class.java);val pi=pending(c,action)
+        val alarm=c.getSystemService(AlarmManager::class.java) ?: return;val pi=pending(c,action)
         alarm.cancel(pi)
         if(at==null)return
         try {
@@ -40,7 +40,7 @@ object DockAutomation {
     fun scheduleTimer(c:Context,deadline:Long?)=schedule(c,TIMER,deadline)
     fun setTimer(c:Context,seconds:Long) {
         val end=System.currentTimeMillis()+seconds*1000L
-        prefs(c).edit().putLong("timer_end",end).putLong("timer_paused",0).apply()
+        prefs(c).edit().putLong("timer_end",end).putLong("timer_paused",0).putBoolean("timer_finished",false).apply()
         scheduleTimer(c,end)
     }
     fun finishTimer(c:Context) {
@@ -53,7 +53,7 @@ object DockAutomation {
     }
     fun notify(c:Context,id:Int,title:String,body:String) {
         try {
-            val manager=c.getSystemService(NotificationManager::class.java)
+            val manager=c.getSystemService(NotificationManager::class.java) ?: return
             manager.createNotificationChannel(NotificationChannel(CHANNEL,"Alertas DeskDock",NotificationManager.IMPORTANCE_DEFAULT))
             val pi=PendingIntent.getActivity(c,100+id,Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             manager.notify(id,Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body)
@@ -68,7 +68,7 @@ object DockAutomation {
     @Suppress("DEPRECATION")
     fun wakeDisplay(c:Context) {
         runCatching {
-            val pm=c.getSystemService(PowerManager::class.java)
+            val pm=c.getSystemService(PowerManager::class.java) ?: return
             val lock=pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"DeskDock:scheduledWake")
             lock.acquire(20_000L)
         }
