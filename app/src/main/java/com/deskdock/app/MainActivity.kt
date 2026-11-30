@@ -3,6 +3,17 @@ package com.deskdock.app
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.net.Inet4Address
+import java.util.concurrent.atomic.AtomicBoolean
+import java.io.File
+import com.deskdock.app.data.HealthMonitor
+import com.deskdock.app.data.SettingsBackup
+import com.deskdock.app.data.LocalConfigServer
+import com.deskdock.app.data.UpdateRepository
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.net.Uri
@@ -53,12 +64,21 @@ class MainActivity : Activity() {
     private var lastBrightness = -1f
     private var radarDialog:AlertDialog?=null
     private val cameraStore by lazy{CameraStore(prefs)}
+    private var localServer:LocalConfigServer?=null
+    private var localDialog:AlertDialog?=null
+    private var approvalDialog:AlertDialog?=null
+    private val localPending=AtomicBoolean(false)
+    private var metrics:HealthMonitor.Metrics?=null
+    private val sampler=HealthMonitor.Sampler()
+    private var updating=false
+    private var pendingUpdate:File?=null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        settings = DockSettings.read(prefs)
+        settings = effectiveSettings()
         if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
+        if(HealthMonitor.safeMode(this)) HealthMonitor.setSafe(this,true)
         controller = DashboardController(applicationContext)
         dashboard = DockView(this).apply {
             onRefreshRequested = { controller.refreshAll() }
@@ -83,14 +103,23 @@ class MainActivity : Activity() {
         super.onNewIntent(intent); setIntent(intent)
         if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
     }
+    private fun effectiveSettings():DockSettings {
+        val s=DockSettings.read(prefs)
+        return if(HealthMonitor.safeMode(this))s.copy(weather=false,agenda=false,camera=false,fx=false,radar=false,rest=false,sleep=false,wake=false,forceLock=false,animations=false,alternate=false) else s
+    }
     override fun onResume() {
         super.onResume()
         enterImmersive()
-        settings = DockSettings.read(prefs)
+        settings = effectiveSettings()
         controller.start()
-        val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler{_,e->HealthMonitor.record(this,"Interface",e)})
         uiScope = s
-        s.launch { controller.state.collect { state -> dashboard.render(state,settings); brightness(state.now); checkAlerts(state) } }
+        s.launch { controller.state.collect { state ->
+            runCatching{dashboard.render(state,settings)}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
+            runCatching{brightness(state.now)}.onFailure{HealthMonitor.record(this@MainActivity,"Energia",it)}
+            runCatching{checkAlerts(state)}.onFailure{HealthMonitor.record(this@MainActivity,"Alertas",it)}
+        } }
+        s.launch { while(isActive){runCatching{sampler.sample()}.onSuccess{metrics=it};delay(30_000L)} }
         s.launch { while(isActive) { updateTimer(); delay(if(prefs.getLong("timer_end",0)>0) 1000L else 5000L) } }
         DockAutomation.scheduleWake(this)
         val timerEnd=prefs.getLong("timer_end",0); if(timerEnd>System.currentTimeMillis()) DockAutomation.scheduleTimer(this,timerEnd) else DockAutomation.finishTimer(this)
@@ -98,7 +127,7 @@ class MainActivity : Activity() {
         restartForecast()
     }
     override fun onPause() {
-        radarDialog?.dismiss(); radarDialog=null
+        closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
         camera.stopSession()
         uiScope?.cancel(); uiScope = null; forecastJob = null
         controller.stop()
@@ -141,14 +170,16 @@ class MainActivity : Activity() {
         }
     }
     private fun applySettings() {
-        settings = DockSettings.read(prefs)
+        settings = effectiveSettings()
         dashboard.render(controller.state.value,settings,true)
         if(!settings.shift) dashboard.shiftForBurnInProtection(false)
         brightness(System.currentTimeMillis()); restartForecast(); DockAutomation.scheduleWake(this)
-        if(settings.fx) controller.refreshExchange()
+        controller.refreshAll()
     }
+    private fun loadCameras():List<CameraConfig>?=try{cameraStore.load()}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível acessar as câmeras. Dados preservados.",Toast.LENGTH_LONG).show();null}
+    private fun saveCameras(list:List<CameraConfig>):Boolean=try{cameraStore.save(list);true}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível salvar as câmeras",Toast.LENGTH_LONG).show();false}
     private fun openCamera() {
-        val cameras=cameraStore.load()
+        val cameras=loadCameras() ?: return
         when(cameras.size) {
             0 -> editCamera(null)
             1 -> camera.open(cameras[0].url,settings.cameraSeconds)
@@ -158,13 +189,13 @@ class MainActivity : Activity() {
         }
     }
     private fun cameraConfig() {
-        val cameras=cameraStore.load()
+        val cameras=loadCameras() ?: return
         AlertDialog.Builder(this).setTitle("Gerenciar câmeras")
             .setItems((cameras.map{it.name}+"Adicionar câmera").toTypedArray()){_,index->editCamera(index.takeIf{it<cameras.size})}
             .setNegativeButton("Fechar",null).show()
     }
     private fun editCamera(index:Int?) {
-        val list=cameraStore.load().toMutableList()
+        val list=loadCameras()?.toMutableList() ?: return
         val old=index?.let{list.getOrNull(it)}
         val name=EditText(this).apply{hint="Nome (ex.: Rua)";setSingleLine();setText(old?.name.orEmpty())}
         val url=EditText(this).apply{hint="rtsp://…"; inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI;setText(old?.url.orEmpty())}
@@ -173,7 +204,7 @@ class MainActivity : Activity() {
             .setMessage("O endereço e as credenciais ficam neste aparelho.").setView(body)
             .setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
         if(old!=null) builder.setNeutralButton("Excluir"){_,_->
-            AlertDialog.Builder(this).setTitle("Excluir "+old.name+"?").setPositiveButton("Excluir"){_,_->camera.stopSession();list.removeAt(index!!);cameraStore.save(list)}.setNegativeButton("Cancelar",null).show()
+            AlertDialog.Builder(this).setTitle("Excluir "+old.name+"?").setPositiveButton("Excluir"){_,_->camera.stopSession();list.removeAt(index!!);saveCameras(list)}.setNegativeButton("Cancelar",null).show()
         }
         val dialog=builder.create()
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
@@ -183,7 +214,7 @@ class MainActivity : Activity() {
             else {
                 val config=CameraConfig(n,u)
                 if(index==null)list.add(config) else list[index]=config
-                camera.stopSession();cameraStore.save(list);dialog.dismiss()
+                camera.stopSession();if(saveCameras(list))dialog.dismiss()
             }
         }}
         dialog.show()
@@ -310,7 +341,7 @@ class MainActivity : Activity() {
         }.setNegativeButton("Fechar",null).show()
     }
     private fun settingsMenu() {
-        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Posição e tamanho dos módulos","Automação e energia","Feriados","Permissões de automação")
+        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Posição e tamanho dos módulos","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação")
         AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
             .setItems(categories) { _, which -> when(which) {
                 0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true) }
@@ -358,7 +389,139 @@ class MainActivity : Activity() {
                     if(i==0)holidayCalendar() else form("Região de feriados"){check("Incluir estado e município de São Paulo","sp_holidays",false);check("Mostrar no dashboard","show_holidays",true)}
                 }.setNegativeButton("Fechar",null).show()
                 8 -> automationPermissions()
+                9 -> openLocalConfig()
+                10 -> maintenanceMenu()
+                11 -> healthMenu()
             } }.setNegativeButton("Fechar",null).show()
+    }
+    private fun closeLocalConfig(){
+        localServer?.close();localServer=null;localPending.set(false)
+        approvalDialog?.dismiss();approvalDialog=null
+        val d=localDialog;localDialog=null;d?.dismiss()
+    }
+    private fun openLocalConfig(){
+        closeLocalConfig()
+        try{
+            val cm=getSystemService(ConnectivityManager::class.java) ?: error("Rede indisponível")
+            val net=cm.activeNetwork ?: error("Conecte-se ao Wi-Fi")
+            check(cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true){"Conecte o celular ao Wi-Fi"}
+            val ip=cm.getLinkProperties(net)?.linkAddresses?.map{it.address}?.firstOrNull{it is Inet4Address && it.isSiteLocalAddress} ?: error("Wi-Fi sem IPv4 local")
+            lateinit var server:LocalConfigServer
+            server=LocalConfigServer(ip,prefs){json->
+                if(!localPending.compareAndSet(false,true))false
+                else {
+                    runOnUiThread{
+                        if(localServer!==server || !server.isActive()){localPending.set(false);return@runOnUiThread}
+                        val before=SettingsBackup.snapshot(prefs)
+                        val changes=SettingsBackup.fields.filter{json.has(it.key) && json.get(it.key)!=before.opt(it.key)}
+                            .map{it.label+": "+before.opt(it.key)+" → "+json.get(it.key)}.toMutableList()
+                        if(json.optString("module_order")!=before.optString("module_order"))changes.add("Nova ordem dos módulos")
+                        val d=AlertDialog.Builder(this).setTitle("Aprovar configuração do PC?")
+                            .setMessage(if(changes.isEmpty())"Nenhuma alteração identificada." else changes.joinToString("\n"))
+                            .setPositiveButton("Aplicar"){_,_->
+                                if(localServer===server && server.isActive()){
+                                    try{check(SettingsBackup.apply(prefs,json));applySettings();Toast.makeText(this,"Configurações aplicadas",Toast.LENGTH_SHORT).show()}
+                                    catch(e:Exception){HealthMonitor.record(this,"Configuração local",e);Toast.makeText(this,"Falha ao aplicar",Toast.LENGTH_LONG).show()}
+                                }
+                            }.setNegativeButton("Rejeitar",null).create()
+                        d.setOnDismissListener{localPending.set(false);if(approvalDialog===d)approvalDialog=null}
+                        approvalDialog=d;d.show()
+                    }
+                    true
+                }
+            }
+            localServer=server
+            val d=AlertDialog.Builder(this).setTitle("Configurar pelo computador")
+                .setMessage("Abra no navegador do PC:\n"+server.address+"\n\nCódigo:\n"+server.code+"\n\nSessão de 10 minutos, somente Wi-Fi local. HTTP sem criptografia: use apenas sua rede de confiança. Não são transmitidas credenciais nem controles privilegiados. Confirme cada alteração neste aparelho.")
+                .setPositiveButton("Encerrar",null).create()
+            // Keep the session while this dialog stays open; it closes on background or timeout.
+            d.setOnDismissListener{if(localServer===server)closeLocalConfig()};localDialog=d;d.show();d.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+            uiScope?.launch{delay(10*60_000L);if(localServer===server)closeLocalConfig()}
+        }catch(e:Exception){HealthMonitor.record(this,"Configuração local",e);AlertDialog.Builder(this).setTitle("Configuração pelo computador").setMessage("Conecte o celular e o computador à mesma rede Wi-Fi privada. Não foi possível abrir a sessão.").setPositiveButton("Fechar",null).show()}
+    }
+    private fun maintenanceMenu(){
+        val options=arrayOf("Exportar configurações (JSON)","Restaurar configurações (JSON)","Verificar atualização")
+        AlertDialog.Builder(this).setTitle("Backup e atualização").setItems(options){_,i->
+            when(i){
+                0 -> startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"DeskDock-config.json"),61)
+                1 -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),62)
+                2 -> checkUpdate()
+            }
+        }.setNegativeButton("Fechar",null).show()
+    }
+    @Deprecated("Android 8 compatibility")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==63){if(packageManager.canRequestPackageInstalls())pendingUpdate?.let{installUpdate(it)};pendingUpdate=null;return}
+        if(resultCode!=RESULT_OK)return
+        val uri=data?.data ?: return
+        if(requestCode==61){
+            try{
+                contentResolver.openOutputStream(uri,"wt")?.use{it.write(SettingsBackup.encode(prefs).toByteArray(Charsets.UTF_8))} ?: error("Arquivo indisponível")
+                Toast.makeText(this,"Backup salvo",Toast.LENGTH_SHORT).show()
+            }catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Falha ao exportar",Toast.LENGTH_LONG).show()}
+        }else if(requestCode==62){
+            try{
+                val raw=contentResolver.openInputStream(uri)?.use{input->
+                    val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096)
+                    while(true){val n=input.read(b);if(n<0)break;require(out.size()+n<=65536);out.write(b,0,n)};out.toString("UTF-8")
+                } ?: error("Arquivo indisponível")
+                val json=SettingsBackup.decode(raw)
+                AlertDialog.Builder(this).setTitle("Restaurar configurações?").setMessage("As configurações compatíveis serão substituídas. Câmeras e permissões permanecem como estão.")
+                    .setPositiveButton("Restaurar"){_,_->try{check(SettingsBackup.apply(prefs,json));applySettings()}catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Falha ao restaurar",Toast.LENGTH_LONG).show()}}.setNegativeButton("Cancelar",null).show()
+            }catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Backup inválido ou incompatível",Toast.LENGTH_LONG).show()}
+        }
+    }
+    private fun checkUpdate(){
+        if(updating)return
+        val scope=uiScope ?: return
+        updating=true
+        Toast.makeText(this,"Verificando versões oficiais…",Toast.LENGTH_SHORT).show()
+        scope.launch{
+            try{
+                val repo=UpdateRepository(applicationContext)
+                val release=withContext(Dispatchers.IO){repo.latest()}
+                if(release==null)AlertDialog.Builder(this@MainActivity).setTitle("Atualização").setMessage("Nenhuma versão mais recente com APK publicada no GitHub Releases.").setPositiveButton("Fechar",null).show()
+                else AlertDialog.Builder(this@MainActivity).setTitle("Versão "+release.version+" disponível").setMessage("Baixar APK e verificar pacote, versão e assinatura antes de abrir o instalador do Android?")
+                    .setPositiveButton("Baixar"){_,_->downloadUpdate(repo,release)}.setNegativeButton("Cancelar",null).show()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);Toast.makeText(this@MainActivity,"Não foi possível consultar atualizações",Toast.LENGTH_LONG).show()}
+            finally{updating=false}
+        }
+    }
+    private fun downloadUpdate(repo:UpdateRepository,release:UpdateRepository.Release){
+        val scope=uiScope ?: return
+        if(updating)return
+        updating=true
+        Toast.makeText(this,"Baixando e verificando APK…",Toast.LENGTH_LONG).show()
+        scope.launch{
+            try{val file=withContext(Dispatchers.IO){repo.download(release)};installUpdate(file)}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);AlertDialog.Builder(this@MainActivity).setTitle("Atualização não instalada").setMessage("O download ou a verificação falhou. APKs com assinatura diferente não são instalados.").setPositiveButton("Fechar",null).show()}
+            finally{updating=false}
+        }
+    }
+    private fun installUpdate(file:File){
+        if(!packageManager.canRequestPackageInstalls()){
+            pendingUpdate=file
+            startActivityForResult(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)),63);return
+        }
+        val uri=FileProvider.getUriForFile(this,packageName+".updates",file)
+        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+    private fun healthMenu(){
+        val m=metrics
+        val detail=if(m==null)"Coletando métricas" else "RAM (PSS): "+m.pssMb+" MB\nHeap Java: "+m.heapMb+" MB\nCPU (capacidade total): "+(m.cpu?.let{String.format(java.util.Locale("pt","BR"),"%.1f%%",it)} ?: "—")
+        val safe=HealthMonitor.safeMode(this)
+        AlertDialog.Builder(this).setTitle("Estabilidade e recuperação\n"+detail+"\nModo seguro: "+(if(safe)"ativo" else "inativo"))
+            .setItems(arrayOf("Histórico local de falhas","Limpar histórico",if(safe)"Sair do modo seguro" else "Ativar modo seguro")){_,i->
+                when(i){
+                    0 -> {val view=TextView(this).apply{text=HealthMonitor.history(this@MainActivity);setPadding(18,12,18,12);setTextIsSelectable(true)}
+                        AlertDialog.Builder(this).setTitle("Histórico de falhas").setView(ScrollView(this).apply{addView(view)}).setPositiveButton("Fechar",null).show()}
+                    1 -> {HealthMonitor.clear(this);healthMenu()}
+                    2 -> {HealthMonitor.setSafe(this,!safe);camera.stopSession();applySettings();healthMenu()}
+                }
+            }.setNegativeButton("Fechar",null).show()
     }
     private fun layoutSettings() {
         val order = settings.order.toMutableList()

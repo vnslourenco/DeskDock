@@ -50,6 +50,9 @@ class DockView(context: Context) : FrameLayout(context) {
     private var offset = 0
     private var mode: DashboardMode? = null
     private var moduleScale = 1f
+    private data class ModuleCache(val view:LinearLayout,val key:List<Any?>)
+    private val modules=mutableMapOf<DockModule,ModuleCache>()
+    private var restKey:List<Any?>?=null
     private var layoutSignature: PlacementSignature? = null
     private data class PlacementSignature(val order: List<DockModule>, val right: Set<DockModule>, val weather: Boolean, val agenda: Boolean, val mode: DashboardMode)
     private var foreground = Color.rgb(236,239,244)
@@ -135,9 +138,11 @@ class DockView(context: Context) : FrameLayout(context) {
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
         val rebuildHeader = force || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
         lastState = s; lastSettings = prefs
-        timerText=null
         if (prefs.rest && !working) {
-            shell.visibility = GONE; restScreen.visibility = VISIBLE; restScreen.removeAllViews()
+            shell.visibility = GONE; restScreen.visibility = VISIBLE
+            val key=listOf(s.now/60_000,prefs,foreground)
+            if(key==restKey && !force)return
+            restKey=key;restScreen.removeAllViews()
             val clock = label(time.format(DateTimeFormatter.ofPattern("HH:mm")),76f,foreground).apply { gravity = Gravity.CENTER }
             add(restScreen,clock)
             add(restScreen,label("Modo descanso · toque para configurações",14f,muted).apply { gravity = Gravity.CENTER; setOnClickListener { onSettingsRequested?.invoke() } },10)
@@ -175,12 +180,11 @@ class DockView(context: Context) : FrameLayout(context) {
         val agendaOnRight = DockModule.AGENDA in placement.right
         val leftWeight = if(focused && !agendaOnRight) 1.45f else 1f
         val rightWeight = if(focused && agendaOnRight) 1.45f else 1.06f
-        leftScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,leftWeight).apply {
+        if(changed || force) leftScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,leftWeight).apply {
             marginEnd = if(placement.right.isNotEmpty()) dp(15) else 0
         }
-        rightScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,rightWeight)
-        left.removeAllViews(); right.removeAllViews()
-        fun renderModule(parent: LinearLayout,module: DockModule) {
+        if(changed || force) rightScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,rightWeight)
+        fun buildModule(parent: LinearLayout,module: DockModule) {
             moduleScale = (prefs.sizes[module] ?: 100) / 100f
             when(module) {
                 DockModule.CLOCK -> {
@@ -201,10 +205,45 @@ class DockView(context: Context) : FrameLayout(context) {
             }
             moduleScale = 1f
         }
-        placement.left.forEach { renderModule(left,it) }
-        placement.right.forEach { renderModule(right,it) }
-        leftScroll.post { leftScroll.scrollTo(0,oldLeft) }
-        rightScroll.post { rightScroll.scrollTo(0,oldRight) }
+        fun key(module:DockModule):List<Any?> {
+            val common=listOf(prefs,foreground,muted,panel,accent)
+            val data:List<Any?> = when(module){
+                DockModule.CLOCK -> listOf(s.now/60_000,focused)
+                DockModule.WEATHER -> listOf(current.weather,current.weatherStatus,current.location,s.now/60_000)
+                DockModule.FORECAST -> listOf(current.weather,dailyPage)
+                DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar,current.calendarSource,validDate,focused,s.now/60_000)
+                DockModule.FX -> listOf(current.exchange,current.exchangeStatus,current.exchange?.let{s.now-it.sourceMillis>30*60_000L})
+                DockModule.TIMER -> emptyList()
+            }
+            return common+data
+        }
+        fun reconcile(parent:LinearLayout,order:List<DockModule>) {
+            order.forEachIndexed{index,module->
+                val k=key(module)
+                val old=modules[module]
+                val view=if(old!=null && old.key==k && !force)old.view else {
+                    old?.view?.let{(it.parent as? LinearLayout)?.removeView(it)}
+                    val next=column()
+                    buildModule(next,module)
+                    modules[module]=ModuleCache(next,k)
+                    next
+                }
+                if(view.parent!==parent || parent.indexOfChild(view)!=index) {
+                    (view.parent as? LinearLayout)?.removeView(view)
+                    parent.addView(view,index.coerceAtMost(parent.childCount),LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
+                }
+            }
+        }
+        val displayed=(placement.left+placement.right).toSet()
+        (modules.keys-displayed).forEach{module->
+            modules.remove(module)?.view?.let{(it.parent as? LinearLayout)?.removeView(it)}
+            if(module==DockModule.TIMER)timerText=null
+        }
+        reconcile(left,placement.left);reconcile(right,placement.right)
+        if(changed || force){
+            leftScroll.post { leftScroll.scrollTo(0,oldLeft) }
+            rightScroll.post { rightScroll.scrollTo(0,oldRight) }
+        }
         if(prefs.animations && (transition || (changed && force))) {
             body.animate().cancel(); body.alpha = .78f
             body.animate().alpha(1f).setDuration(220).start()
