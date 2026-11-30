@@ -1,22 +1,24 @@
 package com.deskdock.app.model
 
-data class HourlyForecast(val hour: String, val temperatureC: Int, val rainChance: Int, val weatherCode: Int)
-data class DailyForecast(val dayLabel: String, val maxC: Int, val minC: Int, val rainChance: Int, val weatherCode: Int)
+data class HourlyForecast(val hour: String, val temperatureC: Int?, val rainChance: Int?, val weatherCode: Int?, val isDay: Boolean? = null)
+data class DailyForecast(val dayLabel: String, val maxC: Int?, val minC: Int?, val rainChance: Int?, val weatherCode: Int?)
 data class WeatherSnapshot(
-    val temperatureC: Int,
-    val feelsLikeC: Int,
-    val weatherCode: Int,
-    val todayMaxC: Int,
-    val todayMinC: Int,
-    val hourly: List<HourlyForecast>,
-    val nextDays: List<DailyForecast>,
-    val uvIndex: Double? = null,
-    val airQualityIndex: Int? = null,
-    val pm25: Int? = null,
-    val sunrise: String? = null,
-    val sunset: String? = null,
-    val humidityPercent: Int? = null,
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val temperatureC: Int?, val feelsLikeC: Int?, val weatherCode: Int?,
+    val todayMaxC: Int?, val todayMinC: Int?,
+    val hourly: List<HourlyForecast>, val nextDays: List<DailyForecast>,
+    val uvIndex: Double? = null, val airQualityIndex: Int? = null, val pm25: Int? = null,
+    val sunrise: String? = null, val sunset: String? = null, val humidityPercent: Int? = null,
+    val updatedAtMillis: Long = System.currentTimeMillis(), val isDay: Boolean? = null,
+    val rainChance: Int? = null
 )
 data class CalendarEvent(val title: String, val startMillis: Long, val endMillis: Long, val allDay: Boolean, val location: String? = null)
-data class BatteryInfo(val percent: Int, val charging: Boolean)
+data class BatteryInfo(val percent: Int?, val charging: Boolean?, val temperatureC: Float? = null)
+data class ServiceStatus(val updated: Long? = null, val error: String? = null, val loading: Boolean = false)
+data class DashboardState(
+    val now: Long = System.currentTimeMillis(),
+    val events: List<CalendarEvent> = emptyList(), val calendar: ServiceStatus = ServiceStatus(),
+    val calendarSource: String = "", val weather: WeatherSnapshot? = null,
+    val weatherStatus: ServiceStatus = ServiceStatus(), val location: String = "",
+    val battery: BatteryInfo = BatteryInfo(null, null), val batteryStatus: ServiceStatus = ServiceStatus(),
+    val cameraStatus: ServiceStatus = ServiceStatus()
+)

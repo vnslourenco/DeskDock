@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 35
-        versionName = "3.0-alpha"
+        versionName = "3.0"
     }
 
     buildTypes {
@@ -26,6 +26,8 @@ android {
 }
 
 dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
     // 1.8.0 is used intentionally for broader RTSP camera compatibility.
     val media3Version = "1.8.0"
     implementation("androidx.media3:media3-exoplayer:$media3Version")

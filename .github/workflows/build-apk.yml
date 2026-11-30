@@ -9,7 +9,7 @@ on:
       - .github/LATEST_RUN_ID
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -31,7 +31,7 @@ jobs:
 
       - name: Install Android SDK
         shell: bash
-        run: yes | sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -39,11 +39,11 @@ jobs:
           gradle-version: '8.13'
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DeskDock-3.0-alpha
+          name: DeskDock-3.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
