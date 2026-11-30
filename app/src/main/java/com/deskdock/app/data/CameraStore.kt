@@ -12,9 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class CameraConfig(val name:String,val url:String,val secondary:String="",val ptzEndpoint:String="",val profile:String="") {
-    fun stream(sub:Boolean)=if(sub && secondary.isNotBlank())secondary else url
-}
+data class CameraConfig(val name:String,val url:String)
 class CameraStore(private val prefs:SharedPreferences) {
     private val alias="deskdock-camera-v1"
     @Synchronized private fun key(create:Boolean):SecretKey {
@@ -41,7 +39,7 @@ class CameraStore(private val prefs:SharedPreferences) {
         val a=JSONArray(raw)
         return (0 until a.length()).mapNotNull{i->
             val j=a.getJSONObject(i);val url=j.getString("url")
-            if(valid(url))CameraConfig(j.getString("name"),url,j.optString("secondary").takeIf{valid(it)}.orEmpty(),j.optString("ptzEndpoint"),j.optString("profile")) else null
+            if(valid(url))CameraConfig(j.getString("name"),url) else null
         }
     }
     @Synchronized fun load():List<CameraConfig> {
@@ -53,7 +51,7 @@ class CameraStore(private val prefs:SharedPreferences) {
     }
     @Synchronized fun save(list:List<CameraConfig>) {
         val a=JSONArray()
-        list.forEach{require(valid(it.url) && (it.secondary.isBlank() || valid(it.secondary)));a.put(JSONObject().put("name",it.name).put("url",it.url).put("secondary",it.secondary).put("ptzEndpoint",it.ptzEndpoint).put("profile",it.profile))}
+        list.forEach{require(valid(it.url));a.put(JSONObject().put("name",it.name).put("url",it.url))}
         val encrypted=encrypt(a.toString())
         check(prefs.edit().putString("camera_vault",encrypted).remove("camera_list").remove("camera_rtsp_url").commit())
     }

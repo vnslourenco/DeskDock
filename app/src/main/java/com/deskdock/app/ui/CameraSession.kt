@@ -25,8 +25,6 @@ import java.util.concurrent.Executors
 
 class CameraSession(context:Context,private val compact:Boolean=false,private val report:(String?)->Unit):FrameLayout(context){
     var onSnapshot:((Bitmap)->Unit)?=null
-    var onStreamChange:(()->Unit)?=null
-    var onPtz:(()->Unit)?=null
     var onExpand:(()->Unit)?=null
     var onNotice:((String)->Unit)?=null
     private var zoom=1f
@@ -43,14 +41,12 @@ class CameraSession(context:Context,private val compact:Boolean=false,private va
     private val retryButton=button("Tentar novamente"){if(active)startAttempts()}
     private val audioButton=button("Som: desligado"){muted=!muted;applyVolume()}
     private val close=button("Fechar ×"){stopSession()}
-    private val streamButton=button("Stream"){onStreamChange?.invoke()}
     private val snapshotButton=button("Foto"){val bitmap=snapshot();if(bitmap!=null)onSnapshot?.invoke(bitmap) else onNotice?.invoke("Vídeo ainda não disponível")}
-    private val ptzButton=button("PTZ"){onPtz?.invoke()}
     private val zoomButton=button("Zoom 1×"){setZoom(1f)}
     private val detector=ScaleGestureDetector(context,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){override fun onScale(d:ScaleGestureDetector):Boolean{setZoom((zoom*d.scaleFactor).coerceIn(1f,4f));return true}})
     private val controls=LinearLayout(context).apply{
         orientation=LinearLayout.HORIZONTAL;gravity=Gravity.END
-        addView(retryButton);addView(streamButton);addView(snapshotButton);addView(ptzButton);addView(zoomButton);addView(audioButton);addView(close)
+        addView(retryButton);addView(snapshotButton);addView(zoomButton);addView(audioButton);addView(close)
     }
     private var lib:LibVLC?=null
     private var player:MediaPlayer?=null
@@ -83,12 +79,11 @@ class CameraSession(context:Context,private val compact:Boolean=false,private va
     fun open(address:String,seconds:Int,test:Boolean=false,onClosed:(()->Unit)?=null){
         stopSession()
         this.url=address;this.seconds=seconds;this.test=test;finished=onClosed
-        active=true;muted=true;setZoom(1f);streamButton.visibility=if(onStreamChange!=null)VISIBLE else GONE;ptzButton.visibility=if(onPtz!=null)VISIBLE else GONE;visibility=VISIBLE;startAttempts()
+        active=true;muted=true;setZoom(1f);visibility=VISIBLE;startAttempts()
     }
     private fun setZoom(value:Float){zoom=value;layout.scaleX=value;layout.scaleY=value;zoomButton.text="Zoom "+String.format(java.util.Locale.US,"%.1f",value)+"×"}
     private fun texture(v:View):TextureView?{if(v is TextureView)return v;if(v is ViewGroup)for(i in 0 until v.childCount){texture(v.getChildAt(i))?.let{return it}};return null}
     fun snapshot():Bitmap?=if(ready)runCatching{texture(layout)?.takeIf{it.isAvailable && it.width>0 && it.height>0}?.bitmap}.getOrNull() else null
-    fun changeStream(address:String){if(active && address!=url){url=address;startAttempts()}}
     private fun startAttempts(){
         handler.removeCallbacksAndMessages(null)
         index=0;lastError="";retryButton.visibility=GONE;connect()
