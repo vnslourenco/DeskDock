@@ -7,6 +7,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.*
+import com.deskdock.app.util.RadarViewport
 
 class RadarRepository(private val context:Context) {
     data class Frame(val bitmap:Bitmap,val time:Long)
@@ -22,36 +23,37 @@ class RadarRepository(private val context:Context) {
         val c=connection(url)
         return try{check(c.responseCode in 200..299);c.inputStream.use{BitmapFactory.decodeStream(it) ?: error("Tile inválido")}}finally{c.disconnect()}
     }
-    fun latest(lat:Double,lon:Double,zoom:Int):Frame {
+    fun latest(zoom:Int):Frame {
         runCatching { if(HttpResponseCache.getInstalled()==null) HttpResponseCache.install(File(context.cacheDir,"radar_http"),16L*1024*1024) }
         val data=json("https://api.rainviewer.com/public/weather-maps.json")
         val frames=data.getJSONObject("radar").getJSONArray("past")
         check(frames.length()>0)
         val frame=frames.getJSONObject(frames.length()-1)
-        val host=data.getString("host"); check(host.startsWith("https://"))
+        val host=data.getString("host");check(URL(host).protocol=="https" && URL(host).host=="tilecache.rainviewer.com")
         val path=frame.getString("path");check(path.startsWith("/"))
-        val n=2.0.pow(zoom).toInt()
-        val x=((lon+180)/360*n).coerceIn(0.0,n-0.00001)
-        val r=Math.toRadians(lat.coerceIn(-85.0,85.0))
-        val y=((1-ln(tan(r)+1/cos(r))/Math.PI)/2*n).coerceIn(0.0,n-0.00001)
-        val left=floor(x-0.5).toInt(); val top=floor(y-0.5).toInt()
-        val out=Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
+        val view=RadarViewport.view(zoom)
+        val out=Bitmap.createBitmap(view.side,view.side,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(out);canvas.drawColor(Color.rgb(32,40,47))
         val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        try {
-            for(dy in 0..1) for(dx in 0..1) {
-                val tx=Math.floorMod(left+dx,n);val ty=top+dy
-                if(ty !in 0 until n) continue
-                val rect=Rect(dx*256,dy*256,(dx+1)*256,(dy+1)*256)
-                val bg=tile("https://tile.openstreetmap.org/$zoom/$tx/$ty.png")
-                try{canvas.drawBitmap(bg,null,rect,paint)}finally{bg.recycle()}
-                val radar=tile("$host$path/256/$zoom/$tx/$ty/2/1_1.png")
-                try{canvas.drawBitmap(radar,null,rect,paint)}finally{radar.recycle()}
+        fun layer(z:Int,radar:Boolean){
+            val factor=1 shl (zoom-z);val n=1 shl z
+            val size=256*factor
+            for(y in RadarViewport.tileRange(view.top,view.side,factor))for(x in RadarViewport.tileRange(view.left,view.side,factor)){
+                if(Thread.currentThread().isInterrupted)throw InterruptedException()
+                if(y !in 0 until n)continue
+                val tx=Math.floorMod(x,n)
+                val image=tile(if(radar)"$host$path/512/$z/$tx/$y/2/1_1.png" else "https://tile.openstreetmap.org/$z/$tx/$y.png")
+                val left=(x*size-view.left).toFloat();val top=(y*size-view.top).toFloat()
+                try{canvas.drawBitmap(image,null,RectF(left,top,left+size,top+size),paint)}finally{image.recycle()}
             }
-            val px=((x-left)*256).toFloat();val py=((y-top)*256).toFloat()
-            paint.color=Color.WHITE;canvas.drawCircle(px,py,8f,paint);paint.color=Color.rgb(32,100,200);canvas.drawCircle(px,py,5f,paint)
+        }
+        try {
+            layer(zoom,false)
+            layer(minOf(zoom,RadarViewport.MAX_RADAR),true)
+            paint.color=Color.WHITE;canvas.drawCircle(view.side/2f,view.side/2f,8f,paint)
+            paint.color=Color.rgb(32,100,200);canvas.drawCircle(view.side/2f,view.side/2f,5f,paint)
             HttpResponseCache.getInstalled()?.flush()
             return Frame(out,frame.getLong("time")*1000)
-        } catch(e:Exception){out.recycle();throw e}
+        }catch(e:Exception){out.recycle();throw e}
     }
 }

@@ -1,5 +1,6 @@
 package com.deskdock.app.data
 import android.content.Context
+import com.deskdock.app.util.ProductivityLogic
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,7 +40,7 @@ class InformationController(private val c:Context){
         val now=System.currentTimeMillis()
         if(!force && now-lastNewsAttempt<30*60_000L)return
         lastNewsAttempt=now
-        val urls=prefs.getString("rss_urls","").orEmpty().lines().map{it.trim()}.filter{it.isNotBlank()}
+        val urls=prefs.getString("rss_urls",ProductivityLogic.DEFAULT_RSS).orEmpty().lines().map{it.trim()}.filter{it.isNotBlank()}
         if(urls.isEmpty()){mutable.update{it.copy(news=emptyList(),newsAt=null,newsError="Cadastre fontes RSS")};return}
         rss=s.launch{
             try{

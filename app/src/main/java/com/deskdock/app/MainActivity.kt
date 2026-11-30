@@ -16,6 +16,7 @@ import com.deskdock.app.data.FootballCredentials
 import com.deskdock.app.data.NotesStore
 import com.deskdock.app.data.QuickNote
 import com.deskdock.app.util.ProductivityLogic
+import com.deskdock.app.util.RadarViewport
 import java.time.LocalDateTime
 import java.time.LocalDate
 import java.time.LocalTime
@@ -102,7 +103,7 @@ class MainActivity : Activity() {
             onRadarRequested = { showRadar() }
             onTimerRequested = { timerMenu() }
             onHolidaysRequested = { holidayCalendar() }
-            onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()}
+            onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false)}
         }
         camera = CameraSession(this) { controller.camera(it) }
         val root = FrameLayout(this).apply {
@@ -300,8 +301,6 @@ class MainActivity : Activity() {
     }
     private fun showRadar() {
         val scope=uiScope ?: return
-        val state=controller.state.value
-        val lat=state.latitude ?: -23.5505;val lon=state.longitude ?: -46.6333
         val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(Color.BLACK)}
         val caption=TextView(this).apply{setTextColor(Color.WHITE);gravity=Gravity.CENTER;text="Carregando radar…"}
         val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Mapa de chuva com sua posição marcada"}
@@ -311,23 +310,23 @@ class MainActivity : Activity() {
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
         body.addView(credit,LinearLayout.LayoutParams(-1,-2));body.addView(controls,LinearLayout.LayoutParams(-1,-2))
         val dialog=AlertDialog.Builder(this).setView(body).create()
-        var job:Job?=null;var bitmap:Bitmap?=null;var zoom=7
+        var job:Job?=null;var bitmap:Bitmap?=null;var zoom=RadarViewport.LOCAL
         fun fetch(){
             job?.cancel();caption.text="Carregando observação de radar…"
             job=scope.launch {
                 try {
                     val requestedZoom=zoom
-                    val frame=withContext(Dispatchers.IO){RadarRepository(applicationContext).latest(lat,lon,requestedZoom)}
+                    val frame=withContext(Dispatchers.IO){RadarRepository(applicationContext).latest(requestedZoom)}
                     if(!dialog.isShowing){frame.bitmap.recycle();return@launch}
                     image.setImageBitmap(frame.bitmap);bitmap?.recycle();bitmap=frame.bitmap
                     val stamp=Instant.ofEpochMilli(frame.time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-                    caption.text="Radar observado · "+stamp+" · "+(if(state.latitude==null)"São Paulo padrão" else state.location)+" · cobertura variável"
+                    caption.text=(if(requestedZoom==RadarViewport.LOCAL)"Grande São Paulo" else "Sudeste / região de SP")+" · "+stamp+" · "+RadarViewport.view(requestedZoom).km.toInt()+" km de largura · radar ampliado"
                 } catch(e:CancellationException){throw e}
-                catch(_:Exception){caption.text=if(bitmap==null)"Radar indisponível · tente atualizar" else "Falha ao atualizar · imagem anterior"}
+                catch(_:Exception){caption.text=if(bitmap==null)"Radar indisponível · tente atualizar" else "Falha no novo enquadramento · imagem anterior preservada"}
             }
         }
-        controls.addView(Button(this).apply{text="Região";setOnClickListener{zoom=6;fetch()}})
-        controls.addView(Button(this).apply{text="Mais perto";setOnClickListener{zoom=7;fetch()}})
+        controls.addView(Button(this).apply{text="Região ampliada";setOnClickListener{zoom=RadarViewport.REGION;fetch()}})
+        controls.addView(Button(this).apply{text="Grande SP";setOnClickListener{zoom=RadarViewport.LOCAL;fetch()}})
         controls.addView(Button(this).apply{text="Atualizar";setOnClickListener{fetch()}})
         controls.addView(Button(this).apply{text="Fechar";setOnClickListener{dialog.dismiss()}})
         dialog.setOnDismissListener{job?.cancel();image.setImageDrawable(null);bitmap?.recycle();bitmap=null;if(radarDialog===dialog)radarDialog=null}
@@ -372,7 +371,7 @@ class MainActivity : Activity() {
         val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Organizar painéis (prévia)","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede")
         AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
             .setItems(categories) { _, which -> when(which) {
-                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("RSS","module_rss",false);check("Futebol","module_football",false) }
+                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("Notícias RSS","module_rss",ProductivityLogic.DEFAULT_INFO);check("Futebol","module_football",ProductivityLogic.DEFAULT_INFO) }
                 1 -> form(categories[1]) {
                     check("Modo noturno automático","night_mode",true)
                     check("Descanso fora do expediente","rest_mode",false)
@@ -555,7 +554,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Histórico de conectividade").setMessage(msg).setPositiveButton("Fechar",null).setNeutralButton("Medir agora"){_,_->information.refreshNetwork()}.show()
     }
     private fun rssSettings(){
-        val edit=EditText(this).apply{hint="https://.../rss";setText(prefs.getString("rss_urls",""));minLines=4;inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE}
+        val edit=EditText(this).apply{hint="https://.../rss";setText(prefs.getString("rss_urls",ProductivityLogic.DEFAULT_RSS));minLines=4;inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE}
         val dialog=AlertDialog.Builder(this).setTitle("Fontes RSS").setMessage("Uma URL HTTPS por linha, até cinco fontes. As manchetes são atualizadas a cada 30 minutos.").setView(edit).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null).create()
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val urls=edit.text.toString().lines().map{it.trim()}.filter{it.isNotBlank()}.distinct()

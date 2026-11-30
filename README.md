@@ -33,3 +33,6 @@ Camera playback uses VideoLAN LibVLC 3.6.5 (ARM64/ARMv7 APK). It tries TCP and U
 
 ## 3.7.3
 Defaults for new installs: São Paulo and Moscow, Monday–Friday 08:00–17:00, balanced columns. Explicit saved preferences are preserved. Camera buffering notifications no longer obscure already playing video. Layout editing uses a page-specific two-column schematic preview; shared modules retain a shared placement. Web preview is illustrative, not an exact device screenshot.
+
+## 3.7.4
+Four directly selectable panels: main, productivity, network, news/football. News and football default enabled on fresh installs; RSS defaults to Agência Brasil, football still requires a token. Existing explicit choices remain respected. Radar fixed to metropolitan São Paulo: map zoom 10 and regional zoom 8, native radar limited to 7 and overlaid at matching geographic coordinates; magnification does not add radar detail. Scrollbars show below-screen content. Browser preview distinguishes real visible layout and inactive modules, includes header and state-specific examples.

@@ -18,7 +18,7 @@ class ProductivityLogicTest {
         assertTrue(ProductivityLogic.meetingPriority(listOf(e),0,true))
         assertFalse(ProductivityLogic.meetingPriority(listOf(e),0,false))
         assertFalse(ProductivityLogic.meetingPriority(listOf(e),900_000,true))
-        assertEquals(listOf(0,2),ProductivityLogic.pages(setOf(DockModule.CLOCK,DockModule.RSS)))
+        assertEquals(listOf(0,3),ProductivityLogic.pages(setOf(DockModule.CLOCK,DockModule.RSS)))
     }
     @Test fun zones(){assertEquals(listOf("Asia/Dubai","Europe/Madrid"),ProductivityLogic.validZones("Asia/Dubai\nEurope/Madrid\nAsia/Dubai"))}
 }

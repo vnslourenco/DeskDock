@@ -41,6 +41,7 @@ class DockView(context: Context) : FrameLayout(context) {
     var onRssRequested:(()->Unit)?=null
     var onFootballRequested:(()->Unit)?=null
     var onPageRequested:(()->Unit)?=null
+    var onPageSelected:((Int)->Unit)?=null
     private var info=InfoState()
     private var notes:List<QuickNote> = emptyList()
     private var zones:List<String> = emptyList()
@@ -58,6 +59,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private val zone get() = ZoneId.systemDefault()
     private val shell = column()
     private val header = row()
+    private val navigation = row()
     private val body = row()
     private val left = column()
     private val right = column()
@@ -85,7 +87,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private fun row() = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private fun scroll(child: View) = ScrollView(context).apply {
-        isFillViewport = false; isVerticalScrollBarEnabled = false
+        isFillViewport = false; isVerticalScrollBarEnabled = true; isScrollbarFadingEnabled=false
         addView(child, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
     private fun color(value: Int, radius: Int = 12) = GradientDrawable().apply { setColor(value); cornerRadius = dp(radius).toFloat() }
@@ -113,6 +115,7 @@ class DockView(context: Context) : FrameLayout(context) {
         shell.setPadding(dp(14),dp(7),dp(14),dp(8))
         addView(shell, LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         shell.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
+        shell.addView(navigation,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
         shell.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,0,1f).apply { topMargin = dp(5) })
         body.gravity = Gravity.TOP
         body.addView(leftScroll, LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1f).apply { marginEnd = dp(15) })
@@ -190,9 +193,19 @@ class DockView(context: Context) : FrameLayout(context) {
                 header.addView(label(value,13f,muted).apply { setPadding(dp(4),0,dp(10),0) })
             }
             if (prefs.camera) header.addView(action("Câmera") { onCameraRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
-            header.addView(action("Painel") { onPageRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
+            if(prefs.radar && !prefs.weather)header.addView(action("Radar"){onRadarRequested?.invoke()},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
             header.addView(action("Status") { onDiagnosticsRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
             header.addView(action("Ajustes") { onSettingsRequested?.invoke() })
+            navigation.removeAllViews()
+            val shortNames=listOf("Principal","Produtividade","Rede","Notícias / Futebol")
+            pages.forEach{i->
+                val tab=label(shortNames[i],12f,if(i==page)foreground else muted,i==page).apply{
+                    gravity=Gravity.CENTER;setPadding(dp(4),dp(5),dp(4),dp(5));background=color(if(i==page)Color.rgb(36,52,74) else panel,6)
+                    setOnClickListener{onPageSelected?.invoke(i)}
+                }
+                weighted(navigation,tab,1f,if(i==pages.last())0 else 4)
+            }
+            navigation.visibility=if(pages.size>1)VISIBLE else GONE
         }
         val enabled=allEnabled.intersect(ProductivityLogic.groups[page])
         val placement = DashboardLayout.place(prefs.order,prefs.rightModules,enabled)
@@ -203,7 +216,7 @@ class DockView(context: Context) : FrameLayout(context) {
         val oldRight = if(changed) 0 else rightScroll.scrollY
         leftScroll.visibility = if(placement.left.isEmpty()) GONE else VISIBLE
         rightScroll.visibility = if(placement.right.isEmpty()) GONE else VISIBLE
-        val focused = newMode == DashboardMode.MEETING || newMode == DashboardMode.UPCOMING
+        val focused = page==0 && (newMode == DashboardMode.MEETING || newMode == DashboardMode.UPCOMING)
         val agendaOnRight = DockModule.AGENDA in placement.right
         val leftWeight = if(focused && !agendaOnRight) 1.45f else 1f
         val rightWeight = if(focused && agendaOnRight) 1.45f else 1.06f
@@ -340,6 +353,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private fun rss(parent:LinearLayout,now:Long){
         val c=card(parent);add(c,heading("NOTÍCIAS · RSS"))
         if(info.news.isEmpty())add(c,label(info.newsError ?: "Aguardando fontes",15f,muted),5)
+        if(info.news.isEmpty())add(c,action("Configurar fontes RSS"){onRssRequested?.invoke()},5)
         else info.news.take(5).forEach{n->add(c,label(n.title,15f,foreground,true),7);add(c,label(n.source,11f,muted),2)}
         info.newsAt?.let{add(c,label("Atualizado "+stamp(it),11f,muted),4)}
         if(info.news.isNotEmpty() && info.newsError!=null)add(c,label(info.newsError.orEmpty(),11f,Color.rgb(245,174,112)),4)
@@ -348,7 +362,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private fun football(parent:LinearLayout,now:Long){
         val c=card(parent);add(c,heading("FUTEBOL"))
         val f=info.football
-        if(f==null)add(c,label(info.footballError ?: "Aguardando dados",15f,muted),5)
+        if(f==null){add(c,label(info.footballError ?: "Aguardando dados",15f,muted),5);add(c,action("Configurar time e token"){onFootballRequested?.invoke()},5)}
         else{
             add(c,label(f.team,22f,foreground,true),5)
             add(c,label(if(f.position!=null)f.position.toString()+"º lugar · "+(f.points?.toString() ?: "—")+" pts" else "Classificação indisponível",14f,accent),4)
