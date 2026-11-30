@@ -62,8 +62,10 @@ object DockAutomation {
     }
     fun openOrNotify(c:Context,title:String) {
         // On newer Android background activity launches may be blocked; notification is the supported fallback.
-        if(Build.VERSION.SDK_INT<29) runCatching {c.startActivity(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))}
-        else notify(c,51,title,"Toque para abrir o painel. O bloqueio de tela do Android continua ativo.")
+        if(Build.VERSION.SDK_INT<29 || Settings.canDrawOverlays(c)) {
+            val result=runCatching {c.startActivity(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("scheduled_launch",true))}
+            if(result.isFailure) notify(c,51,title,"Toque para abrir o painel. O bloqueio de tela do Android continua ativo.")
+        } else notify(c,51,title,"Toque para abrir o painel. O bloqueio de tela do Android continua ativo.")
     }
     @Suppress("DEPRECATION")
     fun wakeDisplay(c:Context) {

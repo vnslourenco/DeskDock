@@ -58,6 +58,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = DockSettings.read(prefs)
+        if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
         controller = DashboardController(applicationContext)
         dashboard = DockView(this).apply {
             onRefreshRequested = { controller.refreshAll() }
@@ -77,6 +78,10 @@ class MainActivity : Activity() {
         setContentView(root)
         enterImmersive()
         requestNeededPermissions()
+    }
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent); setIntent(intent)
+        if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
     }
     override fun onResume() {
         super.onResume()
@@ -282,7 +287,7 @@ class MainActivity : Activity() {
         if(settings.rainAlert && w!=null && s.weatherStatus.error==null && s.now-w.updatedAtMillis<45*60_000L) {
             val rain=ExtraLogic.heavyRain(w.hourly,s.now)
             val at=rain?.atMillis
-            if(at!=null && prefs.getLong("last_rain_alert",0)!=at) {
+            if(rain!=null && at!=null && prefs.getLong("last_rain_alert",0)!=at) {
                 prefs.edit().putLong("last_rain_alert",at).apply()
                 DockAutomation.notify(this,54,"Previsão de chuva forte / trovoadas","Possibilidade às "+rain.hour+". Previsão Open-Meteo, não é alerta oficial.")
             }
@@ -293,13 +298,14 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),43)
     }
     private fun automationPermissions() {
-        val options=arrayOf("Permitir notificações","Permitir alarmes exatos (Android 12+)","Autorizar bloqueio da tela (administrador)","Revogar administração")
+        val options=arrayOf("Permitir notificações","Permitir alarmes exatos (Android 12+)","Autorizar bloqueio da tela (administrador)","Revogar administração","Autorizar abertura automática (Android 10+)")
         AlertDialog.Builder(this).setTitle("Permissões de automação").setItems(options){_,i->
             when(i){
                 0 -> if(Build.VERSION.SDK_INT>=33)requestNotificationPermission() else runCatching{startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))}
                 1 -> if(Build.VERSION.SDK_INT>=31 && !DockAutomation.exactAllowed(this))runCatching{startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+packageName)))}
                 2 -> if(!DockAutomation.adminEnabled(this))startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,DockAutomation.admin(this)).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Permite somente bloquear a tela fora do expediente. Não desbloqueia o aparelho."))
                 3 -> {runCatching{getSystemService(DevicePolicyManager::class.java)?.removeActiveAdmin(DockAutomation.admin(this))};prefs.edit().putBoolean("force_lock",false).apply();applySettings()}
+                4 -> AlertDialog.Builder(this).setTitle("Abertura automática").setMessage("O Android pode impedir a abertura do painel após reiniciar ou despertar. A permissão opcional de exibição sobre outros apps autoriza essa abertura. O DeskDock não cria janelas sobre outros aplicativos e não desbloqueia a tela.").setPositiveButton("Abrir permissões"){_,_->runCatching{startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+packageName)))}}.setNegativeButton("Cancelar",null).show()
             }
         }.setNegativeButton("Fechar",null).show()
     }
@@ -339,7 +345,7 @@ class MainActivity : Activity() {
                 4 -> diagnostics()
                 5 -> layoutSettings()
                 6 -> form(categories[6]) {
-                    check("Iniciar após reiniciar (notificação em Android recente)","start_on_boot",false)
+                    check("Iniciar após reiniciar (requer permissão no Android 10+)","start_on_boot",false)
                     check("Permitir que a tela apague fora do expediente","sleep_screen",false)
                     check("Bloquear imediatamente (requer administrador; exige desbloqueio)","force_lock",false)
                     check("Acordar tela no início do expediente","wake_screen",false)
@@ -450,7 +456,7 @@ class MainActivity : Activity() {
         val network = getSystemService(ConnectivityManager::class.java)
         val capabilities = network?.let { it.getNetworkCapabilities(it.activeNetwork) }
         val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        val message = "Alarmes exatos: "+(if(DockAutomation.exactAllowed(this))"permitidos" else "aproximados")+"\nAdministrador: "+(if(DockAutomation.adminEnabled(this))"ativo" else "inativo")+"\n\nInternet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
+        val message = "Abertura automática: "+(if(Build.VERSION.SDK_INT<29 || Settings.canDrawOverlays(this))"autorizada" else "notificação")+"\nAlarmes exatos: "+(if(DockAutomation.exactAllowed(this))"permitidos" else "aproximados")+"\nAdministrador: "+(if(DockAutomation.adminEnabled(this))"ativo" else "inativo")+"\n\nInternet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
             "\n\nClima: " + format(s.weatherStatus) + "\n" + s.location +
             "\n\nDólar: " + format(s.exchangeStatus) + "\nBateria: " + format(s.batteryStatus) + "\nCâmera: " + format(s.cameraStatus) +
             "\n\nCalendário: " + if(checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED) "permitido" else "sem permissão"

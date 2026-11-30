@@ -13,3 +13,5 @@ Combined 3.1/3.2: adaptive meeting and imminent-meeting layouts, per-meeting pro
 
 ## 3.5
 Adds exchange quote, heavy-rain forecast warning, RainViewer/OSM radar, timer, multiple RTSP cameras, thermal warning, national and optional São Paulo holidays, and opt-in Android boot/wake/screen sleep. Background activity launch and exact alarms depend on OS permission and device policy; screen timeout or optional explicitly authorized device-admin lock never bypasses the lock screen. Forecast warnings are not official civil-defense alerts. Radar is observational, coverage may be missing. Debug signing still varies across fresh runners.
+
+Optional user-approved display-over-other-apps permission enables background dashboard launch where the OS permits it, without creating overlays or dismissing secure keyguard. Without it, newer devices receive a notification instead.
