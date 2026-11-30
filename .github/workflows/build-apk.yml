@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - deskdock-3.5
+      - deskdock-3.6
     paths-ignore:
       - .github/LATEST_RUN_ID
 
@@ -42,6 +42,26 @@ jobs:
       - name: Build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
 
+      - name: Sign with persistent key when configured
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.DESKDOCK_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.DESKDOCK_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DESKDOCK_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.DESKDOCK_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            echo "Development APK: ephemeral debug certificate (persistent signing not configured)."
+            exit 0
+          fi
+          umask 077
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEY_FILE"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$KEY_FILE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "$APK.signed" "$APK"
+          mv "$APK.signed" "$APK"
       - name: Verify APK
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
@@ -50,6 +70,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DeskDock-3.5
+          name: DeskDock-3.6
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

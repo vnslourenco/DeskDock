@@ -56,12 +56,12 @@ class DashboardController(private val context: Context) {
     }
     fun start() {
         if (scope != null) return
-        val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _,e -> HealthMonitor.record(context,"Serviço",e) })
         scope = s
         observe()
         if(mutable.value.exchange==null) restoreQuote()
         s.launch { while(isActive) {
-            if(DockSettings.read(preferences).fx) {
+            if(!HealthMonitor.safeMode(context) && DockSettings.read(preferences).fx) {
                 val status=mutable.value.exchangeStatus
                 if(status.updated==null || status.error!=null || System.currentTimeMillis()-status.updated>=5*60_000L) refreshExchange()
             }
@@ -73,10 +73,10 @@ class DashboardController(private val context: Context) {
                 delay(60_000L - System.currentTimeMillis() % 60_000L)
             }
         }
-        s.launch { while (isActive) { refreshCalendar(); refreshBattery(); delay(60_000L) } }
+        s.launch { while (isActive) { if(!HealthMonitor.safeMode(context) && DockSettings.read(preferences).agenda) refreshCalendar(); refreshBattery(); delay(60_000L) } }
         s.launch { while (isActive) {
             val status = mutable.value.weatherStatus
-            if (status.error != null || status.updated == null || System.currentTimeMillis() - status.updated > 30 * 60_000L) refreshWeather()
+            if (!HealthMonitor.safeMode(context) && DockSettings.read(preferences).weather && (status.error != null || status.updated == null || System.currentTimeMillis() - status.updated > 30 * 60_000L)) refreshWeather()
             delay(60_000L)
         } }
     }
@@ -91,8 +91,9 @@ class DashboardController(private val context: Context) {
             observing = runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer); true }.getOrDefault(false)
         }
     }
-    fun refreshAll() { observe(); refreshCalendar(); refreshBattery(); refreshWeather(); if(DockSettings.read(preferences).fx) refreshExchange() }
+    fun refreshAll() { observe(); refreshBattery(); if(HealthMonitor.safeMode(context))return; val p=DockSettings.read(preferences); if(p.agenda)refreshCalendar(); if(p.weather)refreshWeather(); if(p.fx)refreshExchange() }
     fun refreshCalendar() {
+        if(HealthMonitor.safeMode(context) || !DockSettings.read(preferences).agenda)return
         val s = scope ?: return
         if (calendarJob?.isActive == true) { calendarPending = true; return }
         calendarJob = s.launch {
@@ -106,7 +107,7 @@ class DashboardController(private val context: Context) {
                         calendarSource = if (result.names.isEmpty()) "Nenhum calendário visível" else result.names.joinToString(" · ")) }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { mutable.update { it.copy(calendar = it.calendar.copy(error = "Falha no Calendar Provider", loading = false)) } }
+            catch (e: Exception) { HealthMonitor.record(context,"Agenda",e); mutable.update { it.copy(calendar = it.calendar.copy(error = "Falha no Calendar Provider", loading = false)) } }
             finally {
                 if (scope === s) calendarJob = null
                 if (calendarPending && scope === s) { calendarPending = false; handler.post(changed) }
@@ -114,6 +115,7 @@ class DashboardController(private val context: Context) {
         }
     }
     fun refreshWeather() {
+        if(HealthMonitor.safeMode(context) || !DockSettings.read(preferences).weather)return
         val s = scope ?: return
         if (weatherJob?.isActive == true) return
         weatherJob = s.launch {
@@ -128,10 +130,11 @@ class DashboardController(private val context: Context) {
                 cache.edit().putString("forecast", payload.forecast.toString()).putString("air", payload.air?.toString())
                     .putLong("timestamp", stamp).putString("location", label).putString("lat",(coords?.latitude ?: -23.5505).toString()).putString("lon",(coords?.longitude ?: -46.6333).toString()).apply()
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { mutable.update { it.copy(weatherStatus = it.weatherStatus.copy(error = "Falha na atualização do clima", loading = false)) } }
+            catch (e: Exception) { HealthMonitor.record(context,"Clima",e); mutable.update { it.copy(weatherStatus = it.weatherStatus.copy(error = "Falha na atualização do clima", loading = false)) } }
         }
     }
     fun refreshExchange() {
+        if(HealthMonitor.safeMode(context))return
         val s=scope ?: return
         if(exchangeJob?.isActive==true) return
         exchangeJob=s.launch {
@@ -142,10 +145,10 @@ class DashboardController(private val context: Context) {
                 mutable.update { it.copy(exchange=quote,exchangeStatus=ServiceStatus(stamp)) }
                 cache.edit().putString("exchange_bid",quote.bid.toString()).putLong("exchange_stamp",quote.sourceMillis).putLong("exchange_updated",stamp).apply()
             } catch(e:CancellationException){throw e}
-            catch(_:Exception){mutable.update{it.copy(exchangeStatus=it.exchangeStatus.copy(error="Cotação indisponível",loading=false))}}
+            catch(e:Exception){HealthMonitor.record(context,"Dólar",e);mutable.update{it.copy(exchangeStatus=it.exchangeStatus.copy(error="Cotação indisponível",loading=false))}}
         }
     }
-    fun refreshBattery() {
+    fun refreshBattery() { try {
         val i = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         if (i == null) { mutable.update { it.copy(batteryStatus = it.batteryStatus.copy(error = "Bateria indisponível")) }; return }
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -158,6 +161,6 @@ class DashboardController(private val context: Context) {
         }
         val temp = if (i.hasExtra(BatteryManager.EXTRA_TEMPERATURE)) i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f else null
         mutable.update { it.copy(battery = BatteryInfo(percent, plugged, temp), batteryStatus = ServiceStatus(System.currentTimeMillis())) }
-    }
-    fun camera(error: String? = null) { mutable.update { it.copy(cameraStatus = ServiceStatus(System.currentTimeMillis(), error)) } }
+    } catch(e:Exception){ HealthMonitor.record(context,"Bateria",e); mutable.update{it.copy(batteryStatus=ServiceStatus(error="Falha na leitura da bateria"))} } }
+    fun camera(error: String? = null) { if(error!=null)HealthMonitor.record(context,"Câmera RTSP"); mutable.update { it.copy(cameraStatus = ServiceStatus(System.currentTimeMillis(), error)) } }
 }

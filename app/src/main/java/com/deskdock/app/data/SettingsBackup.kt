@@ -1,0 +1,56 @@
+package com.deskdock.app.data
+import android.content.SharedPreferences
+import com.deskdock.app.util.DockModule
+import com.deskdock.app.util.DashboardLayout
+import org.json.JSONObject
+
+data class SettingField(val key:String,val label:String,val default:Any,val min:Int=0,val max:Int=0)
+object SettingsBackup {
+    private fun b(key:String,label:String,default:Boolean=true)=SettingField(key,label,default)
+    private fun n(key:String,label:String,default:Int,min:Int,max:Int)=SettingField(key,label,default,min,max)
+    val groups:Map<String,List<SettingField>> = linkedMapOf(
+        "Módulos" to listOf(b("module_weather","Clima"),b("module_agenda","Agenda"),b("module_battery","Bateria"),b("module_camera","Câmeras"),b("module_fx","Dólar"),b("module_timer","Temporizador"),b("module_radar","Radar"),b("show_holidays","Feriados")),
+        "Aparência" to listOf(b("night_mode","Modo noturno"),b("rest_mode","Modo descanso",false),b("pixel_shift","Proteção contra retenção"),b("animations","Animações"),n("accent","Cor (0 verde, 1 azul, 2 âmbar, 3 lavanda, 4 coral, 5 cinza)",0,0,5),n("surface_theme","Tema (0 grafite, 1 neutro, 2 meia-noite)",0,0,2),n("day_brightness","Brilho diurno (%)",65,5,100),n("night_brightness","Brilho noturno (%)",15,1,100)),
+        "Agenda e clima" to listOf(b("show_countdown","Contagem regressiva"),b("adaptive_layout","Layout adaptativo"),b("meeting_progress","Progresso da reunião"),b("agenda_tomorrow","Agenda de amanhã"),b("show_air","Qualidade do ar"),b("show_uv","UV"),b("show_sun","Nascer/pôr do sol"),b("rain_alert","Previsão de chuva forte"),b("forecast_alternate","Alternar previsão",false),n("hourly_seconds","Intervalo previsão horária",60,10,300),n("daily_seconds","Intervalo previsão diária",30,10,300)),
+        "Expediente" to listOf(n("work_start","Início (hora)",8,0,23),n("work_end","Fim (hora)",18,0,23),b("weekends_off","Descansar fins de semana",false),b("holidays_off","Respeitar feriados",false),b("sp_holidays","Feriados de São Paulo",false),b("thermal_alert","Alerta térmico"),n("thermal_threshold","Temperatura de alerta (°C)",42,35,50),n("camera_seconds","Tempo da câmera (segundos)",30,10,300)),
+        "Posição e tamanho" to DockModule.entries.flatMap { listOf(b("right_"+it.name,it.title+" à direita",it==DockModule.AGENDA),n("size_"+it.name,it.title+" (%)",100,75,125)) }
+    )
+    val fields=groups.values.flatten()
+    fun value(p:SharedPreferences,f:SettingField):Any=when(val d=f.default){is Boolean -> p.getBoolean(f.key,d);is Int->p.getInt(f.key,d).coerceIn(f.min,f.max);else->d}
+    fun order(p:SharedPreferences)=DashboardLayout.order(p.getString("module_order",null)).joinToString(","){it.name}
+    fun snapshot(p:SharedPreferences):JSONObject=JSONObject().apply {
+        fields.forEach{put(it.key,value(p,it))}
+        put("module_order",order(p))
+    }
+    fun encode(p:SharedPreferences):String=JSONObject().put("format","DeskDock-settings").put("schema",1).put("settings",snapshot(p)).toString(2)
+    fun decode(raw:String):JSONObject {
+        val j=JSONObject(raw)
+        require(j.optString("format")=="DeskDock-settings" && j.optInt("schema")==1)
+        return validate(j.getJSONObject("settings"))
+    }
+    fun validate(input:JSONObject):JSONObject=JSONObject().apply {
+        fields.forEach{f->if(input.has(f.key)){
+            val v=input.get(f.key)
+            when(f.default){
+                is Boolean -> {require(v is Boolean);put(f.key,v)}
+                is Int -> {require(v is Int && v in f.min..f.max);put(f.key,v)}
+            }
+        }}
+        if(input.has("module_order")){
+            val raw=input.getString("module_order");require(raw.length<=256)
+            val parts=raw.split(",")
+            require(parts.size==DockModule.entries.size && parts.toSet()==DockModule.entries.map{it.name}.toSet())
+            put("module_order",raw)
+        }
+        require(length()>0)
+    }
+    fun apply(p:SharedPreferences,input:JSONObject):Boolean {
+        val safe=validate(input);val edit=p.edit()
+        fields.forEach{f->if(safe.has(f.key))when(f.default){
+            is Boolean -> edit.putBoolean(f.key,safe.getBoolean(f.key))
+            is Int -> edit.putInt(f.key,safe.getInt(f.key))
+        }}
+        if(safe.has("module_order"))edit.putString("module_order",safe.getString("module_order"))
+        return edit.commit()
+    }
+}
