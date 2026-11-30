@@ -7,6 +7,9 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import kotlinx.coroutines.flow.collect
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
@@ -181,7 +184,10 @@ class MainActivity : Activity() {
             val stamp = status.updated?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm:ss")) } ?: "Nunca"
             return stamp + if(status.loading) " · atualizando" else if(status.error != null) " · " + status.error else ""
         }
-        val message = "Agenda: " + format(s.calendar) + "\n" + s.calendarSource +
+        val network = getSystemService(ConnectivityManager::class.java)
+        val capabilities = network.getNetworkCapabilities(network.activeNetwork)
+        val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val message = "Internet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
             "\n\nClima: " + format(s.weatherStatus) + "\n" + s.location +
             "\n\nBateria: " + format(s.batteryStatus) + "\nCâmera: " + format(s.cameraStatus) +
             "\n\nCalendário: " + if(checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED) "permitido" else "sem permissão"

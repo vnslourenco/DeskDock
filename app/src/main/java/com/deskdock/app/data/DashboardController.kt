@@ -92,8 +92,8 @@ class DashboardController(private val context: Context) {
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { mutable.update { it.copy(calendar = it.calendar.copy(error = "Falha no Calendar Provider", loading = false)) } }
             finally {
-                calendarJob = null
-                if (calendarPending) { calendarPending = false; handler.post(changed) }
+                if (scope === s) calendarJob = null
+                if (calendarPending && scope === s) { calendarPending = false; handler.post(changed) }
             }
         }
     }
@@ -121,7 +121,11 @@ class DashboardController(private val context: Context) {
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val percent = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null
-        val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1).let { if (it < 0) null else it != 0 }
+        val plugged = when (i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
+            BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> true
+            BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+            else -> null
+        }
         val temp = if (i.hasExtra(BatteryManager.EXTRA_TEMPERATURE)) i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f else null
         mutable.update { it.copy(battery = BatteryInfo(percent, plugged, temp), batteryStatus = ServiceStatus(System.currentTimeMillis())) }
     }

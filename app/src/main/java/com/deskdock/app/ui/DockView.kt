@@ -47,7 +47,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private fun row() = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private fun scroll(child: View) = ScrollView(context).apply {
         isFillViewport = false; isVerticalScrollBarEnabled = false
-        addView(child, ScrollView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(child, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
     private fun color(value: Int, radius: Int = 12) = GradientDrawable().apply { setColor(value); cornerRadius = dp(radius).toFloat() }
     private fun label(value: String, size: Float, col: Int = foreground, bold: Boolean = false) = TextView(context).apply {
@@ -123,7 +123,7 @@ class DockView(context: Context) : FrameLayout(context) {
             weighted(header,brand,1f)
             if (prefs.battery) {
                 val b = s.battery
-                val status = when (b.charging) { true -> " · energia"; false -> " · bateria"; null -> "" }
+                val status = when (b.charging) { true -> " · carregando"; false -> " · bateria"; null -> "" }
                 val value = (b.percent?.let { "$it%" } ?: "—") + status + (b.temperatureC?.let { " · " + String.format(locale,"%.1f°",it) } ?: "")
                 header.addView(label(value,13f,muted).apply { setPadding(dp(4),0,dp(10),0) })
             }
