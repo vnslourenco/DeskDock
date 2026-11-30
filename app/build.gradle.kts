@@ -31,3 +31,5 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("org.videolan.android:libvlc-all:3.6.5")
 }
+
+// Rebuild DeskDock 3.8 APK.
