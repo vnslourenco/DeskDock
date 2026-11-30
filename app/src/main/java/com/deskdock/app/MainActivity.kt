@@ -1,5 +1,7 @@
 package com.deskdock.app
 
+import android.database.ContentObserver
+import android.provider.CalendarContract
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -78,6 +80,25 @@ class MainActivity : Activity() {
             handler.postDelayed(this, seconds.coerceIn(10, 300) * 1000L)
         }
     }
+    private val calendarRefresh = object : Runnable {
+        override fun run() { refreshCalendar(); refreshBattery(); handler.postDelayed(this, 60_000L) }
+    }
+    private val calendarChanged = Runnable { refreshCalendar() }
+    private val calendarObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            handler.removeCallbacks(calendarChanged)
+            handler.postDelayed(calendarChanged, 500L)
+        }
+    }
+    private var observingCalendar = false
+    private fun observeCalendar() {
+        if (!observingCalendar && checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED) {
+            observingCalendar = runCatching {
+                contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendarObserver)
+                true
+            }.getOrDefault(false)
+        }
+    }
     private val cameraAutoOff = Runnable { if (cameraActive) stopCamera(true) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,12 +126,12 @@ class MainActivity : Activity() {
         handler.post(tick)
         handler.post(shift)
         handler.post(refresh)
-        handler.postDelayed(forecastSwitch, prefs.getInt("hourly_seconds",60).coerceIn(10,300)*1000L)
+
         showCameraIdle()
     }
 
-    override fun onResume(){super.onResume();enterImmersive();refreshCalendar()}
-    override fun onPause(){if(cameraActive)stopCamera(true);super.onPause()}
+    override fun onResume(){super.onResume();enterImmersive();observeCalendar();handler.removeCallbacks(calendarRefresh);handler.post(calendarRefresh)}
+    override fun onPause(){handler.removeCallbacks(calendarRefresh);handler.removeCallbacks(calendarChanged);if(observingCalendar){contentResolver.unregisterContentObserver(calendarObserver);observingCalendar=false};if(cameraActive)stopCamera(true);super.onPause()}
     override fun onDestroy(){handler.removeCallbacksAndMessages(null);releasePlayer();super.onDestroy()}
 
     private fun createCameraOverlay(){
@@ -142,11 +163,7 @@ class MainActivity : Activity() {
     }
 
     private fun positionCameraOverlay(){
-        val w=root.width.toFloat();val h=root.height.toFloat();if(w<=0||h<=0)return
-        val width=w*.56f;val height=width*9f/16f
-        cameraFrame.layoutParams=FrameLayout.LayoutParams(width.toInt(),height.toInt()).apply{
-            leftMargin=(w*.22f).toInt();topMargin=(h*.30f).toInt()
-        }
+        cameraFrame.layoutParams=FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT)
     }
 
     private fun showCameraIdle(){
@@ -200,7 +217,7 @@ class MainActivity : Activity() {
         if(url.isBlank()){showCameraConfigDialog();return}
         cameraActive=true;cameraUsingTcp=false;dockView.setCameraLive(false)
         cameraFrame.visibility=View.VISIBLE;cameraFrame.alpha=0f;cameraFrame.animate().alpha(1f).setDuration(250).start()
-        handler.removeCallbacks(cameraAutoOff);handler.postDelayed(cameraAutoOff,prefs.getInt("camera_seconds",30).coerceIn(10,300)*1000L)
+        handler.removeCallbacks(cameraAutoOff);handler.postDelayed(cameraAutoOff,30_000L)
         startCameraTransport(false)
     }
 
@@ -239,7 +256,7 @@ class MainActivity : Activity() {
         if(checkSelfPermission(Manifest.permission.READ_CALENDAR)!=PackageManager.PERMISSION_GRANTED)p+=Manifest.permission.READ_CALENDAR
         if(p.isNotEmpty())requestPermissions(p.toTypedArray(),42)
     }
-    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){super.onRequestPermissionsResult(requestCode,permissions,grantResults);if(requestCode==42)refreshAll()}
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){super.onRequestPermissionsResult(requestCode,permissions,grantResults);if(requestCode==42){observeCalendar();refreshAll()}}
     private fun refreshAll(){refreshBattery();refreshCalendar();refreshWeather()}
     private fun refreshBattery(){val i=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))?:return;val level=i.getIntExtra(BatteryManager.EXTRA_LEVEL,0);val scale=i.getIntExtra(BatteryManager.EXTRA_SCALE,100);val plugged=i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;dockView.setBattery(BatteryInfo((level*100f/scale).toInt(),plugged))}
 
@@ -250,7 +267,7 @@ class MainActivity : Activity() {
         Thread{
             val state=runCatching{calendarRepo.loadState(8)}.getOrNull()
             runOnUiThread{
-                if(state==null){dockView.setEvents(emptyList());dockView.setCalendarStatus("Não foi possível ler a agenda")}
+                if(state==null){dockView.setCalendarStatus("Não foi possível ler a agenda")}
                 else{dockView.setEvents(state.events);val source=state.calendarNames.take(2).joinToString(" · ");dockView.setCalendarStatus(when{state.visibleCalendars==0->"Nenhum calendário visível no Android";state.events.isEmpty()&&source.isNotBlank()->"Sem mais compromissos hoje · $source";state.events.isEmpty()->"Sem mais compromissos hoje";else->"${state.visibleCalendars} calendário(s) · $source"})}
             }
         }.start()
