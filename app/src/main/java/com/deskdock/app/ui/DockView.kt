@@ -9,6 +9,10 @@ import com.deskdock.app.util.DashboardLayout
 import com.deskdock.app.util.DashboardMode
 import com.deskdock.app.util.WorkSchedule
 import com.deskdock.app.util.ExtraLogic
+import com.deskdock.app.util.ProductivityLogic
+import com.deskdock.app.data.InfoState
+import com.deskdock.app.data.QuickNote
+import com.deskdock.app.data.FootballMatch
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -31,6 +35,22 @@ class DockView(context: Context) : FrameLayout(context) {
     var onRadarRequested: (() -> Unit)?=null
     var onTimerRequested: (() -> Unit)?=null
     var onHolidaysRequested: (() -> Unit)?=null
+    var onNotesRequested:(()->Unit)?=null
+    var onWorldRequested:(()->Unit)?=null
+    var onNetworkRequested:(()->Unit)?=null
+    var onRssRequested:(()->Unit)?=null
+    var onFootballRequested:(()->Unit)?=null
+    var onPageRequested:(()->Unit)?=null
+    private var info=InfoState()
+    private var notes:List<QuickNote> = emptyList()
+    private var zones:List<String> = emptyList()
+    private var requestedPage=0
+    private var shownPage=0
+    fun updateInformation(value:InfoState){if(info!=value){info=value;redraw()}}
+    fun updateProductivity(value:List<QuickNote>,cities:List<String>){if(notes!=value || zones!=cities){notes=value;zones=cities;redraw()}}
+    fun page()=shownPage
+    fun setPage(index:Int){if(requestedPage!=index){requestedPage=index;redraw()}}
+    private fun redraw(){lastState?.let{s->lastSettings?.let{render(s,it,false,true)}}}
     private var timerText:TextView?=null
     private var timerValue="Pronto · toque para iniciar"
     fun updateTimer(value:String) { timerValue=value; if(timerText?.text?.toString()!=value) timerText?.text=value }
@@ -114,8 +134,8 @@ class DockView(context: Context) : FrameLayout(context) {
         dailyPage = daily
         lastState?.let { s -> lastSettings?.let { render(s,it,true) } }
     }
-    fun render(s: DashboardState, prefs: DockSettings, force: Boolean = false) {
-        if (!force && s == lastState && prefs == lastSettings) return
+    fun render(s: DashboardState, prefs: DockSettings, force: Boolean = false, contentChanged:Boolean=false) {
+        if (!force && !contentChanged && s == lastState && prefs == lastSettings) return
         val time = Instant.ofEpochMilli(s.now).atZone(zone)
         val working = prefs.working(time)
         val night = prefs.night && !working
@@ -136,7 +156,13 @@ class DockView(context: Context) : FrameLayout(context) {
         mode = newMode
         moduleScale = 1f
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
-        val rebuildHeader = force || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
+        val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL) }
+        val pages=ProductivityLogic.pages(allEnabled)
+        val priority=prefs.rotate && prefs.agenda && ProductivityLogic.meetingPriority(current.events,s.now,validDate && s.calendar.error==null && s.calendar.updated!=null)
+        val page=if(priority || requestedPage !in pages)0 else requestedPage
+        val pageChanged=shownPage!=page
+        shownPage=page
+        val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
         lastState = s; lastSettings = prefs
         if (prefs.rest && !working) {
             shell.visibility = GONE; restScreen.visibility = VISIBLE
@@ -154,7 +180,8 @@ class DockView(context: Context) : FrameLayout(context) {
             val brand = column()
             add(brand, label("DESKDOCK",14f,accent,true).apply { letterSpacing = .16f })
             val hot=prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold
-            add(brand,label(if(hot) "Atenção: bateria quente" else if (working) "Painel de trabalho" else "Fora do expediente",11f,if(hot) Color.rgb(245,151,122) else muted),3)
+            add(brand,label(if(hot) "Atenção: bateria quente" else ProductivityLogic.names[page]+if(working) "" else " · descanso",11f,if(hot) Color.rgb(245,151,122) else muted),3)
+            brand.setOnClickListener{onPageRequested?.invoke()}
             weighted(header,brand,1f)
             if (prefs.battery) {
                 val b = s.battery
@@ -163,11 +190,11 @@ class DockView(context: Context) : FrameLayout(context) {
                 header.addView(label(value,13f,muted).apply { setPadding(dp(4),0,dp(10),0) })
             }
             if (prefs.camera) header.addView(action("Câmera") { onCameraRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
-            header.addView(action("Atualizar") { onRefreshRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
+            header.addView(action("Painel") { onPageRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
             header.addView(action("Status") { onDiagnosticsRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
             header.addView(action("Ajustes") { onSettingsRequested?.invoke() })
         }
-        val enabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER) }
+        val enabled=allEnabled.intersect(ProductivityLogic.groups[page])
         val placement = DashboardLayout.place(prefs.order,prefs.rightModules,enabled)
         val signature = PlacementSignature(prefs.order,prefs.rightModules,enabled,newMode)
         val changed = layoutSignature != signature
@@ -202,6 +229,12 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.AGENDA -> agenda(parent,current,prefs,validDate,focused)
                 DockModule.FX -> exchange(parent,current)
                 DockModule.TIMER -> timer(parent)
+                DockModule.WORLD -> world(parent,s.now)
+                DockModule.NOTES -> notePanel(parent,s.now)
+                DockModule.WORK -> work(parent,prefs,time)
+                DockModule.NETWORK -> network(parent,prefs,s.now)
+                DockModule.RSS -> rss(parent,s.now)
+                DockModule.FOOTBALL -> football(parent,s.now)
             }
             moduleScale = 1f
         }
@@ -214,6 +247,12 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar.loading,current.calendar.error,current.calendar.updated!=null,if(current.calendar.error!=null)current.calendar.updated else null,current.calendarSource,validDate,focused,s.now/60_000)
                 DockModule.FX -> listOf(current.exchange,current.exchangeStatus,current.exchange?.let{s.now-it.sourceMillis>30*60_000L})
                 DockModule.TIMER -> emptyList()
+                DockModule.WORLD -> listOf(zones,s.now/60_000)
+                DockModule.NOTES -> listOf(notes,s.now/60_000)
+                DockModule.WORK -> listOf(s.now/60_000)
+                DockModule.NETWORK -> listOf(info.network,s.now/60_000)
+                DockModule.RSS -> listOf(info.news,info.newsAt,info.newsError)
+                DockModule.FOOTBALL -> listOf(info.football,info.footballAt,info.footballError)
             }
             return common+data
         }
@@ -244,10 +283,86 @@ class DockView(context: Context) : FrameLayout(context) {
             leftScroll.post { leftScroll.scrollTo(0,oldLeft) }
             rightScroll.post { rightScroll.scrollTo(0,oldRight) }
         }
-        if(prefs.animations && (transition || (changed && force))) {
+        if(prefs.animations && (transition || pageChanged || (changed && force))) {
             body.animate().cancel(); body.alpha = .78f
             body.animate().alpha(1f).setDuration(220).start()
         } else if(!prefs.animations) { body.animate().cancel(); body.alpha = 1f }
+    }
+    private fun world(parent:LinearLayout,now:Long){
+        val c=card(parent);add(c,heading("RELÓGIOS INTERNACIONAIS"))
+        if(zones.isEmpty())add(c,label("Toque para adicionar cidades",15f,muted),5)
+        zones.forEach{id->runCatching{
+            val t=Instant.ofEpochMilli(now).atZone(ZoneId.of(id));val line=row()
+            val city=id.substringAfterLast('/').replace('_',' ')
+            weighted(line,label(city+" · "+t.format(DateTimeFormatter.ofPattern("dd/MM")),13f,muted),1f)
+            line.addView(label(t.format(DateTimeFormatter.ofPattern("HH:mm")),23f,foreground,true));add(c,line,7)
+        }}
+        c.setOnClickListener{onWorldRequested?.invoke()}
+    }
+    private fun notePanel(parent:LinearLayout,now:Long){
+        val c=card(parent);add(c,heading("ANOTAÇÕES E LEMBRETES"))
+        if(notes.isEmpty())add(c,label("Toque para adicionar",15f,muted),5)
+        notes.take(6).forEach{n->
+            add(c,label(n.text,16f,foreground,true),7)
+            if(n.due>0){val whenText=Instant.ofEpochMilli(n.due).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+                add(c,label((if(n.due<=now)"Vencido · " else "Lembrete · ")+whenText,12f,if(n.due<=now)Color.rgb(245,174,112) else muted),3)}
+        }
+        if(notes.size>6)add(c,label("Mais "+(notes.size-6)+" · toque para gerenciar",12f,muted),6)
+        c.setOnClickListener{onNotesRequested?.invoke()}
+    }
+    private fun work(parent:LinearLayout,prefs:DockSettings,time:java.time.ZonedDateTime){
+        val c=card(parent);add(c,heading("EXPEDIENTE"))
+        val w=ProductivityLogic.work(time,prefs.start,prefs.end,prefs.working(time))
+        if(w==null){add(c,label("Fora do expediente",18f,muted),5);return}
+        add(c,label(Agenda.duration(w.remaining)+" restantes",22f,foreground,true),5)
+        val bar=ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=w.percent;progressTintList=ColorStateList.valueOf(accent);contentDescription=w.percent.toString()+"% do expediente"}
+        add(c,bar,5);add(c,label(w.percent.toString()+"% transcorrido · "+Agenda.duration(w.elapsed),12f,muted),3)
+    }
+    private fun network(parent:LinearLayout,prefs:DockSettings,now:Long){
+        val c=card(parent);add(c,heading("CONECTIVIDADE"))
+        val h=info.network;val n=h.current
+        if(n==null){add(c,label("Aguardando medição",15f,muted),5)}
+        else{
+            val stale=now-n.at>90_000
+            if(prefs.network){
+                add(c,label(if(n.validated)"Internet conectada" else "Sem internet validada",18f,if(n.validated)accent else Color.rgb(245,151,122),true),5)
+                add(c,label(n.latency?.let{"$it ms · resposta HTTPS"} ?: "Latência indisponível",17f,foreground),4)
+                add(c,label("Quedas observadas: "+h.outages.size+(h.downSince?.let{" · sem conexão há "+Agenda.duration(now-it)} ?: ""),12f,muted),4)
+            }
+            if(prefs.wifi){
+                val strength=n.rssi?.let{when{it>=-55->"Excelente";it>=-67->"Boa";it>=-75->"Regular";else->"Fraca"}}
+                add(c,label(if(!n.wifi)"Wi-Fi não ativo" else n.rssi?.let{"Wi-Fi · $it dBm · "+strength} ?: "Wi-Fi · sinal indisponível",15f,foreground),5)
+            }
+            if(stale)add(c,label("Última amostra desatualizada",11f,muted),4)
+        }
+        c.setOnClickListener{onNetworkRequested?.invoke()}
+    }
+    private fun rss(parent:LinearLayout,now:Long){
+        val c=card(parent);add(c,heading("NOTÍCIAS · RSS"))
+        if(info.news.isEmpty())add(c,label(info.newsError ?: "Aguardando fontes",15f,muted),5)
+        else info.news.take(5).forEach{n->add(c,label(n.title,15f,foreground,true),7);add(c,label(n.source,11f,muted),2)}
+        info.newsAt?.let{add(c,label("Atualizado "+stamp(it),11f,muted),4)}
+        if(info.news.isNotEmpty() && info.newsError!=null)add(c,label(info.newsError.orEmpty(),11f,Color.rgb(245,174,112)),4)
+        c.setOnClickListener{onRssRequested?.invoke()}
+    }
+    private fun football(parent:LinearLayout,now:Long){
+        val c=card(parent);add(c,heading("FUTEBOL"))
+        val f=info.football
+        if(f==null)add(c,label(info.footballError ?: "Aguardando dados",15f,muted),5)
+        else{
+            add(c,label(f.team,22f,foreground,true),5)
+            add(c,label(if(f.position!=null)f.position.toString()+"º lugar · "+(f.points?.toString() ?: "—")+" pts" else "Classificação indisponível",14f,accent),4)
+            fun match(title:String,m:FootballMatch?){
+                if(m==null)return
+                add(c,label(title,11f,muted,true),7)
+                add(c,label(m.home+" "+(m.score ?: "×")+" "+m.away,15f,foreground,true),3)
+                add(c,label(Instant.ofEpochMilli(m.date).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")),11f,muted),2)
+            }
+            match("EM ANDAMENTO · DADOS DO PROVEDOR",f.live);match("ÚLTIMO RESULTADO",f.last);match("PRÓXIMO JOGO",f.next)
+            info.footballAt?.let{add(c,label("Football-Data.org · "+stamp(it),11f,muted),5)}
+            info.footballError?.let{add(c,label(it,11f,Color.rgb(245,174,112)),4)}
+        }
+        c.setOnClickListener{onFootballRequested?.invoke()}
     }
     private fun exchange(parent:LinearLayout,s:DashboardState) {
         val c=card(parent)
