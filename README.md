@@ -36,3 +36,6 @@ Defaults for new installs: São Paulo and Moscow, Monday–Friday 08:00–17:00,
 
 ## 3.7.4
 Four directly selectable panels: main, productivity, network, news/football. News and football default enabled on fresh installs; RSS defaults to Agência Brasil, football still requires a token. Existing explicit choices remain respected. Radar fixed to metropolitan São Paulo: map zoom 10 and regional zoom 8, native radar limited to 7 and overlaid at matching geographic coordinates; magnification does not add radar detail. Scrollbars show below-screen content. Browser preview distinguishes real visible layout and inactive modules, includes header and state-specific examples.
+
+## 3.8
+Corinthians is fixed; no token or login. ESPN website JSON endpoints are unofficial and may fail/change; scores and standings are unavailable rather than fabricated. G1 SP, G1 Mundo and ge default RSS feeds, round-robin sources with Corinthians headlines prioritized within each. Existing explicit feed overrides retained.

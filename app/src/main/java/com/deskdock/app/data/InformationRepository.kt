@@ -89,48 +89,60 @@ class InformationRepository(private val c:Context){
                 parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)
                 parser.setInput(data.inputStream(),null)
                 var inside=false;var depth=0;var count=0
-                while(parser.eventType!=XmlPullParser.END_DOCUMENT && count<8){
+                while(parser.eventType!=XmlPullParser.END_DOCUMENT && count<20){
                     if(parser.eventType==XmlPullParser.DOCDECL)error("DTD não permitido")
                     if(parser.eventType==XmlPullParser.START_TAG && parser.name in listOf("item","entry")){inside=true;depth=parser.depth}
                     else if(inside && parser.eventType==XmlPullParser.START_TAG && parser.name=="title" && parser.depth==depth+1){
                         val title=parser.nextText().replace(Regex("\\s+")," ").trim().take(240)
-                        if(title.isNotBlank()){items.add(NewsItem(title,url.host));count++}
+                        if(title.isNotBlank()){val source=when{url.path.contains("/sao-paulo") || url.path.contains("/sp/sao-paulo")->"G1 São Paulo";url.path.contains("/mundo")->"G1 Mundo";url.host=="ge.globo.com" || url.path.contains("/rss/ge")->"ge";else->url.host};items.add(NewsItem(title,source));count++}
                     }else if(parser.eventType==XmlPullParser.END_TAG && parser.depth==depth)inside=false
                     parser.nextToken()
                 }
             }catch(_:Exception){failures++}
         }
-        return items.distinct().take(30) to failures
+        val grouped=items.distinctBy{it.title}.groupBy{it.source}.values.map{list->list.sortedByDescending{it.title.contains("Corinthians",true)}}
+        val balanced=(0 until 20).flatMap{i->grouped.mapNotNull{it.getOrNull(i)}}.take(30)
+        return balanced to failures
     }
-    private fun footballJson(path:String,token:String):JSONObject{
-        val conn=connection("https://api.football-data.org/v4/"+path)
-        conn.setRequestProperty("X-Auth-Token",token)
-        return try{JSONObject(limited(conn,2_000_000).toString(Charsets.UTF_8))}finally{conn.disconnect()}
+    private fun espn(path:String):JSONObject{
+        val conn=connection("https://site.api.espn.com/"+path)
+        return try{JSONObject(limited(conn,4_000_000).toString(Charsets.UTF_8))}finally{conn.disconnect()}
     }
-    fun teams(competition:String,token:String):List<FootballTeam>{
-        require(competition.matches(Regex("[A-Z0-9]{2,8}")) && token.isNotBlank())
-        val a=footballJson("competitions/$competition/teams",token).getJSONArray("teams")
-        return (0 until a.length()).map{i->val j=a.getJSONObject(i);FootballTeam(j.getInt("id"),j.optString("shortName",j.getString("name")))}.sortedBy{it.name}
-    }
-    fun football(competition:String,team:FootballTeam,token:String):FootballInfo{
-        require(competition.matches(Regex("[A-Z0-9]{2,8}")) && team.id>0 && token.isNotBlank())
+    private fun corinthians(team:JSONObject?)=team?.let{listOf("displayName","name","shortDisplayName","location").any{k->it.optString(k).contains("Corinthians",true)}}==true
+    fun football():FootballInfo{
         val today=LocalDate.now(ZoneOffset.UTC)
-        val a=footballJson("teams/"+team.id+"/matches?competitions="+competition+"&dateFrom="+today.minusDays(90)+"&dateTo="+today.plusDays(90),token).getJSONArray("matches")
+        val fmt=java.time.format.DateTimeFormatter.BASIC_ISO_DATE
+        val range=today.minusDays(35).format(fmt)+"-"+today.plusDays(45).format(fmt)
+        val root=espn("apis/site/v2/sports/soccer/bra.1/scoreboard?dates="+range+"&limit=1000")
+        val a=root.getJSONArray("events")
         val matches=(0 until a.length()).mapNotNull{i->runCatching{
-            val j=a.getJSONObject(i);val score=j.optJSONObject("score")?.optJSONObject("fullTime")
-            val value=if(score!=null && !score.isNull("home") && !score.isNull("away"))score.getInt("home").toString()+" × "+score.getInt("away") else null
-            FootballMatch(Instant.parse(j.getString("utcDate")).toEpochMilli(),j.getJSONObject("homeTeam").optString("name"),j.getJSONObject("awayTeam").optString("name"),value,j.getString("status"))
+            val event=a.getJSONObject(i);val match=event.getJSONArray("competitions").getJSONObject(0);val teams=match.getJSONArray("competitors")
+            val pair=(0 until teams.length()).map{teams.getJSONObject(it)}
+            if(pair.none{corinthians(it.optJSONObject("team"))})return@runCatching null
+            val home=pair.first{it.optString("homeAway")=="home"};val away=pair.first{it.optString("homeAway")=="away"}
+            val type=(match.optJSONObject("status") ?: event.getJSONObject("status")).getJSONObject("type")
+            val state=type.optString("state");val status=when{type.optBoolean("completed")->"FINISHED";state=="in"->"IN_PLAY";state=="pre" && type.optString("name")=="STATUS_SCHEDULED"->"SCHEDULED";else->"OTHER"}
+            val score=if(status in listOf("FINISHED","IN_PLAY") && home.has("score") && away.has("score"))home.optString("score")+" × "+away.optString("score") else null
+            FootballMatch(Instant.parse(event.getString("date")).toEpochMilli(),home.getJSONObject("team").optString("displayName"),away.getJSONObject("team").optString("displayName"),score,status)
         }.getOrNull()}.sortedBy{it.date}
-        val standings=footballJson("competitions/$competition/standings",token).getJSONArray("standings")
         var pos:Int?=null;var pts:Int?=null
-        for(i in 0 until standings.length()){
-            val st=standings.getJSONObject(i);if(st.optString("type")!="TOTAL")continue
-            val table=st.getJSONArray("table")
-            for(k in 0 until table.length()){
-                val row=table.getJSONObject(k)
-                if(row.getJSONObject("team").getInt("id")==team.id){pos=row.optInt("position").takeIf{it>0};pts=row.optInt("points")}
+        runCatching{
+            val standings=espn("apis/v2/sports/soccer/bra.1/standings")
+            fun walk(node:JSONObject){
+                val entries=node.optJSONObject("standings")?.optJSONArray("entries")
+                if(entries!=null)for(i in 0 until entries.length()){
+                    val row=entries.getJSONObject(i);if(!corinthians(row.optJSONObject("team")))continue
+                    val stats=row.optJSONArray("stats") ?: continue
+                    for(j in 0 until stats.length()){
+                        val stat=stats.getJSONObject(j)
+                        val value=stat.optDouble("value",Double.NaN).takeIf{it.isFinite()}?.toInt() ?: continue
+                        when(stat.optString("name")){"rank"->pos=value.takeIf{it>0};"points"->pts=value}
+                    }
+                }
+                val children=node.optJSONArray("children");if(children!=null)for(i in 0 until children.length())walk(children.getJSONObject(i))
             }
+            walk(standings)
         }
-        return FootballInfo(team.name,pos,pts,matches.lastOrNull{it.status=="FINISHED"},matches.firstOrNull{it.status in listOf("SCHEDULED","TIMED") && it.date>=System.currentTimeMillis()-60_000L},matches.lastOrNull{it.status in listOf("IN_PLAY","PAUSED","LIVE")})
+        return FootballInfo("Corinthians",pos,pts,matches.lastOrNull{it.status=="FINISHED"},matches.firstOrNull{it.status=="SCHEDULED" && it.date>=System.currentTimeMillis()-60_000},matches.lastOrNull{it.status=="IN_PLAY"})
     }
 }

@@ -359,9 +359,9 @@ class DockView(context: Context) : FrameLayout(context) {
         c.setOnClickListener{onRssRequested?.invoke()}
     }
     private fun football(parent:LinearLayout,now:Long){
-        val c=card(parent);add(c,heading("FUTEBOL"))
+        val c=card(parent);add(c,heading("CORINTHIANS · BRASILEIRÃO"))
         val f=info.football
-        if(f==null){add(c,label(info.footballError ?: "Aguardando dados",15f,muted),5);add(c,action("Configurar time e token"){onFootballRequested?.invoke()},5)}
+        if(f==null){add(c,label(info.footballError ?: "Aguardando dados",15f,muted),5);add(c,action("Atualizar Corinthians"){onFootballRequested?.invoke()},5)}
         else{
             add(c,label(f.team,22f,foreground,true),5)
             add(c,label(if(f.position!=null)f.position.toString()+"º lugar · "+(f.points?.toString() ?: "—")+" pts" else "Classificação indisponível",14f,accent),4)
@@ -372,7 +372,8 @@ class DockView(context: Context) : FrameLayout(context) {
                 add(c,label(Instant.ofEpochMilli(m.date).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")),11f,muted),2)
             }
             match("EM ANDAMENTO · DADOS DO PROVEDOR",f.live);match("ÚLTIMO RESULTADO",f.last);match("PRÓXIMO JOGO",f.next)
-            info.footballAt?.let{add(c,label("Football-Data.org · "+stamp(it),11f,muted),5)}
+            if(f.last==null && f.next==null && f.live==null)add(c,label("Nenhum jogo disponível no período consultado",12f,muted),4)
+            info.footballAt?.let{add(c,label("ESPN · "+stamp(it),11f,muted),5)}
             info.footballError?.let{add(c,label(it,11f,Color.rgb(245,174,112)),4)}
         }
         c.setOnClickListener{onFootballRequested?.invoke()}

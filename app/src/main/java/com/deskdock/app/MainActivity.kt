@@ -12,7 +12,6 @@ import java.io.File
 import com.deskdock.app.data.HealthMonitor
 import com.deskdock.app.data.InformationController
 import com.deskdock.app.data.InformationRepository
-import com.deskdock.app.data.FootballCredentials
 import com.deskdock.app.data.NotesStore
 import com.deskdock.app.data.QuickNote
 import com.deskdock.app.util.ProductivityLogic
@@ -564,33 +563,11 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun footballSettings(){
-        val creds=FootballCredentials(applicationContext)
-        val token=EditText(this).apply{hint="Token da Football-Data.org";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;setSingleLine()}
-        val code=EditText(this).apply{hint="Competição (ex.: BSA)";setText(creds.competition());setSingleLine()}
-        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(TextView(this@MainActivity).apply{text="Crie um token em football-data.org. BSA = Brasileirão Série A. Token em branco reutiliza o salvo, se houver."});addView(token);addView(code)}
-        val d=AlertDialog.Builder(this).setTitle("Futebol · configurar time").setView(body).setPositiveButton("Buscar times",null).setNegativeButton("Cancelar",null).setNeutralButton("Desativar"){_,_->creds.clear();prefs.edit().putBoolean("module_football",false).apply();information.configChanged();applySettings()}.create()
-        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            val scope=uiScope ?: return@setOnClickListener
-            val competition=code.text.toString().trim().uppercase(java.util.Locale.ROOT)
-            if(!competition.matches(Regex("[A-Z0-9]{2,8}"))){code.error="Código inválido";return@setOnClickListener}
-            val raw=token.text.toString().trim().ifBlank{runCatching{creds.token()}.getOrDefault("")}
-            if(raw.isBlank() || raw.length>256){token.error="Informe um token";return@setOnClickListener}
-            d.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
-            scope.launch{
-                try{
-                    val teams=withContext(Dispatchers.IO){InformationRepository(applicationContext).teams(competition,raw)}
-                    if(!d.isShowing)return@launch
-                    d.dismiss()
-                    if(teams.isEmpty()){Toast.makeText(this@MainActivity,"Nenhum time encontrado",Toast.LENGTH_LONG).show();return@launch}
-                    AlertDialog.Builder(this@MainActivity).setTitle("Escolha seu time").setItems(teams.map{it.name}.toTypedArray()){_,i->
-                        try{creds.save(raw,competition,teams[i]);prefs.edit().putBoolean("module_football",true).apply();information.configChanged();applySettings()}
-                        catch(e:Exception){HealthMonitor.record(this@MainActivity,"Credencial futebol",e);Toast.makeText(this@MainActivity,"Falha ao salvar token",Toast.LENGTH_LONG).show()}
-                    }.setNegativeButton("Cancelar",null).show()
-                }catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(this@MainActivity,"Futebol",e);if(d.isShowing)token.error="Falha na consulta: verifique token, competição e cobertura"}
-                finally{if(d.isShowing)d.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=true}
-            }
-        }}
-        d.show()
+        AlertDialog.Builder(this).setTitle("Corinthians")
+            .setMessage("Resultados, próximos jogos e classificação do Brasileirão Série A. Dados da ESPN, sem conta ou token. O serviço externo pode ficar indisponível.")
+            .setPositiveButton("Atualizar"){_,_->prefs.edit().putBoolean("module_football",true).apply();applySettings();information.refreshFootball(true)}
+            .setNeutralButton("Desativar"){_,_->prefs.edit().putBoolean("module_football",false).apply();applySettings()}
+            .setNegativeButton("Fechar",null).show()
     }
     private fun closeLocalConfig(){
         localServer?.close();localServer=null;localPending.set(false)

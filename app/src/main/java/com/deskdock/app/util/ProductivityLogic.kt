@@ -14,7 +14,7 @@ object ProductivityLogic {
     const val DEFAULT_START=8
     const val DEFAULT_END=17
     const val DEFAULT_WEEKENDS_OFF=true
-    const val DEFAULT_RSS="https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml"
+    const val DEFAULT_RSS="https://g1.globo.com/rss/g1/sp/sao-paulo/\nhttps://g1.globo.com/rss/g1/mundo/\nhttps://pox.globo.com/rss/ge/"
     const val DEFAULT_INFO=true
     fun city(id:String)=when(id){"America/Sao_Paulo"->"São Paulo";"Europe/Moscow"->"Moscou";else->id.substringAfterLast('/').replace('_',' ')}
     fun pages(enabled:Set<DockModule>):List<Int> = groups.indices.filter{index-> index==0 || groups[index].any{it!=DockModule.CLOCK && it in enabled}}

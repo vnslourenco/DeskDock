@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.update
 class InformationController(private val c:Context){
     private val prefs=c.getSharedPreferences("deskdock",Context.MODE_PRIVATE)
     private val repo=InformationRepository(c)
-    private val credentials=FootballCredentials(c)
     private val mutable=MutableStateFlow(InfoState())
     val state=mutable.asStateFlow()
     private var scope:CoroutineScope?=null
@@ -62,12 +61,10 @@ class InformationController(private val c:Context){
         football=s.launch{
             try{
                 val result=withContext(Dispatchers.IO){
-                    val token=credentials.token();val team=credentials.team()
-                    if(token.isBlank() || team==null)null else repo.football(credentials.competition(),team,token)
+                    repo.football()
                 }
-                if(result==null)mutable.update{it.copy(football=null,footballAt=null,footballError="Configure o token e escolha um time")}
-                else mutable.update{it.copy(football=result,footballAt=System.currentTimeMillis(),footballError=null)}
-            }catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(c,"Futebol",e);mutable.update{it.copy(footballError="Dados indisponíveis · verifique token e cobertura")}}
+                mutable.update{it.copy(football=result,footballAt=System.currentTimeMillis(),footballError=null)}
+            }catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(c,"Futebol",e);mutable.update{it.copy(footballError="ESPN indisponível · tentando novamente")}}
         }
     }
     fun configChanged(){
