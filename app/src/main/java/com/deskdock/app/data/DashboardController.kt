@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
 class DashboardController(private val context: Context) {
+    private val exchangeRepo=ExchangeRepository()
+    private val preferences=context.getSharedPreferences("deskdock",Context.MODE_PRIVATE)
+    private var exchangeJob:Job?=null
     private val calendarRepo = CalendarRepository(context)
     private val weatherRepo = WeatherRepository()
     private val locationRepo = LocationRepository(context)
@@ -43,14 +46,27 @@ class DashboardController(private val context: Context) {
             val air = cache.getString("air", null)?.let { JSONObject(it) }
             val timestamp = cache.getLong("timestamp", 0)
             mutable.update { it.copy(weather = weatherRepo.parse(WeatherRepository.Payload(forecast, air), timestamp),
-                weatherStatus = ServiceStatus(timestamp), location = cache.getString("location", "").orEmpty()) }
+                weatherStatus = ServiceStatus(timestamp), location = cache.getString("location", "").orEmpty(),latitude=cache.getString("lat",null)?.toDoubleOrNull(),longitude=cache.getString("lon",null)?.toDoubleOrNull()) }
         }
+    }
+    private fun restoreQuote() {
+        val bid=cache.getString("exchange_bid",null)?.toDoubleOrNull()
+        val stamp=cache.getLong("exchange_stamp",0L)
+        if(bid!=null && bid.isFinite() && bid>0 && stamp>0) mutable.update { it.copy(exchange=ExchangeQuote(bid,stamp),exchangeStatus=ServiceStatus(cache.getLong("exchange_updated",stamp))) }
     }
     fun start() {
         if (scope != null) return
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = s
         observe()
+        if(mutable.value.exchange==null) restoreQuote()
+        s.launch { while(isActive) {
+            if(DockSettings.read(preferences).fx) {
+                val status=mutable.value.exchangeStatus
+                if(status.updated==null || status.error!=null || System.currentTimeMillis()-status.updated>=5*60_000L) refreshExchange()
+            }
+            delay(60_000L)
+        } }
         s.launch {
             while (isActive) {
                 mutable.update { it.copy(now = System.currentTimeMillis()) }
@@ -67,15 +83,15 @@ class DashboardController(private val context: Context) {
     fun stop() {
         handler.removeCallbacks(changed)
         if (observing) { runCatching { context.contentResolver.unregisterContentObserver(observer) }; observing = false }
-        scope?.cancel(); scope = null; calendarJob = null; weatherJob = null; calendarPending = false
-        mutable.update { it.copy(calendar = it.calendar.copy(loading = false), weatherStatus = it.weatherStatus.copy(loading = false)) }
+        scope?.cancel(); scope = null; calendarJob = null; weatherJob = null; exchangeJob = null; calendarPending = false
+        mutable.update { it.copy(calendar = it.calendar.copy(loading = false), weatherStatus = it.weatherStatus.copy(loading = false), exchangeStatus=it.exchangeStatus.copy(loading=false)) }
     }
     fun observe() {
         if (scope != null && !observing && context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
             observing = runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer); true }.getOrDefault(false)
         }
     }
-    fun refreshAll() { observe(); refreshCalendar(); refreshBattery(); refreshWeather() }
+    fun refreshAll() { observe(); refreshCalendar(); refreshBattery(); refreshWeather(); if(DockSettings.read(preferences).fx) refreshExchange() }
     fun refreshCalendar() {
         val s = scope ?: return
         if (calendarJob?.isActive == true) { calendarPending = true; return }
@@ -108,11 +124,25 @@ class DashboardController(private val context: Context) {
                 val payload = withContext(Dispatchers.IO) { weatherRepo.fetch(coords?.latitude ?: -23.5505, coords?.longitude ?: -46.6333) }
                 val stamp = System.currentTimeMillis()
                 val snapshot = weatherRepo.parse(payload, stamp)
-                mutable.update { it.copy(weather = snapshot, weatherStatus = ServiceStatus(stamp), location = label) }
+                mutable.update { it.copy(weather = snapshot, weatherStatus = ServiceStatus(stamp), location = label,latitude=coords?.latitude ?: -23.5505,longitude=coords?.longitude ?: -46.6333) }
                 cache.edit().putString("forecast", payload.forecast.toString()).putString("air", payload.air?.toString())
-                    .putLong("timestamp", stamp).putString("location", label).apply()
+                    .putLong("timestamp", stamp).putString("location", label).putString("lat",(coords?.latitude ?: -23.5505).toString()).putString("lon",(coords?.longitude ?: -46.6333).toString()).apply()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { mutable.update { it.copy(weatherStatus = it.weatherStatus.copy(error = "Falha na atualização do clima", loading = false)) } }
+        }
+    }
+    fun refreshExchange() {
+        val s=scope ?: return
+        if(exchangeJob?.isActive==true) return
+        exchangeJob=s.launch {
+            mutable.update { it.copy(exchangeStatus=it.exchangeStatus.copy(loading=true)) }
+            try {
+                val quote=withContext(Dispatchers.IO){exchangeRepo.fetch()}
+                val stamp=System.currentTimeMillis()
+                mutable.update { it.copy(exchange=quote,exchangeStatus=ServiceStatus(stamp)) }
+                cache.edit().putString("exchange_bid",quote.bid.toString()).putLong("exchange_stamp",quote.sourceMillis).putLong("exchange_updated",stamp).apply()
+            } catch(e:CancellationException){throw e}
+            catch(_:Exception){mutable.update{it.copy(exchangeStatus=it.exchangeStatus.copy(error="Cotação indisponível",loading=false))}}
         }
     }
     fun refreshBattery() {

@@ -1,6 +1,6 @@
 package com.deskdock.app.model
 
-data class HourlyForecast(val hour: String, val temperatureC: Int?, val rainChance: Int?, val weatherCode: Int?, val isDay: Boolean? = null)
+data class HourlyForecast(val hour: String, val temperatureC: Int?, val rainChance: Int?, val weatherCode: Int?, val isDay: Boolean? = null, val precipitationMm:Double?=null, val atMillis:Long?=null)
 data class DailyForecast(val dayLabel: String, val maxC: Int?, val minC: Int?, val rainChance: Int?, val weatherCode: Int?)
 data class WeatherSnapshot(
     val temperatureC: Int?, val feelsLikeC: Int?, val weatherCode: Int?,
@@ -14,6 +14,7 @@ data class WeatherSnapshot(
 data class CalendarEvent(val title: String, val startMillis: Long, val endMillis: Long, val allDay: Boolean, val location: String? = null)
 data class BatteryInfo(val percent: Int?, val charging: Boolean?, val temperatureC: Float? = null)
 data class ServiceStatus(val updated: Long? = null, val error: String? = null, val loading: Boolean = false)
+data class ExchangeQuote(val bid:Double,val sourceMillis:Long)
 data class DashboardState(
     val now: Long = System.currentTimeMillis(),
     val events: List<CalendarEvent> = emptyList(), val calendar: ServiceStatus = ServiceStatus(),
@@ -21,5 +22,6 @@ data class DashboardState(
     val weatherStatus: ServiceStatus = ServiceStatus(), val location: String = "",
     val battery: BatteryInfo = BatteryInfo(null, null), val batteryStatus: ServiceStatus = ServiceStatus(),
     val cameraStatus: ServiceStatus = ServiceStatus(),
-    val tomorrowEvents: List<CalendarEvent> = emptyList(), val agendaDate: String? = null
+    val tomorrowEvents: List<CalendarEvent> = emptyList(), val agendaDate: String? = null,
+    val exchange:ExchangeQuote?=null, val exchangeStatus:ServiceStatus=ServiceStatus(), val latitude:Double?=null, val longitude:Double?=null
 )

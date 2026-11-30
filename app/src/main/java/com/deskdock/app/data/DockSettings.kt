@@ -2,6 +2,8 @@ package com.deskdock.app.data
 import android.content.SharedPreferences
 import com.deskdock.app.util.DockModule
 import com.deskdock.app.util.DashboardLayout
+import com.deskdock.app.util.WorkSchedule
+import java.time.ZonedDateTime
 
 data class DockSettings(
     val weather: Boolean = true, val agenda: Boolean = true, val battery: Boolean = true, val camera: Boolean = true,
@@ -11,8 +13,12 @@ data class DockSettings(
     val rest: Boolean = false, val shift: Boolean = true, val accent: Int = 0, val night: Boolean = true,
     val adaptive: Boolean = true, val progress: Boolean = true, val tomorrow: Boolean = true, val animations: Boolean = true,
     val theme: Int = 0, val order: List<DockModule> = DashboardLayout.defaultOrder,
-    val rightModules: Set<DockModule> = setOf(DockModule.AGENDA), val sizes: Map<DockModule, Int> = emptyMap()
+    val rightModules: Set<DockModule> = setOf(DockModule.AGENDA), val sizes: Map<DockModule, Int> = emptyMap(),
+    val fx:Boolean=true, val timer:Boolean=true, val radar:Boolean=true, val rainAlert:Boolean=true,
+    val thermalAlert:Boolean=true, val thermalThreshold:Int=42, val holidays:Boolean=true, val spHolidays:Boolean=false,
+    val holidaysOff:Boolean=false, val weekendsOff:Boolean=false, val boot:Boolean=false, val sleep:Boolean=false, val wake:Boolean=false, val forceLock:Boolean=false
 ) {
+    fun working(now:ZonedDateTime)=WorkSchedule.working(now,start,end,weekendsOff,holidaysOff,spHolidays)
     companion object {
         fun read(p: SharedPreferences) = DockSettings(
             p.getBoolean("module_weather", true), p.getBoolean("module_agenda", true), p.getBoolean("module_battery", true), p.getBoolean("module_camera", true),
@@ -24,6 +30,9 @@ data class DockSettings(
             p.getBoolean("adaptive_layout",true), p.getBoolean("meeting_progress",true), p.getBoolean("agenda_tomorrow",true), p.getBoolean("animations",true),
             p.getInt("surface_theme",0).coerceIn(0,2), DashboardLayout.order(p.getString("module_order",null)),
             DockModule.entries.filter { p.getBoolean("right_"+it.name,it == DockModule.AGENDA) }.toSet(),
-            DockModule.entries.associateWith { p.getInt("size_"+it.name,100).coerceIn(75,125) })
+            DockModule.entries.associateWith { p.getInt("size_"+it.name,100).coerceIn(75,125) },
+            p.getBoolean("module_fx",true),p.getBoolean("module_timer",true),p.getBoolean("module_radar",true),p.getBoolean("rain_alert",true),
+            p.getBoolean("thermal_alert",true),p.getInt("thermal_threshold",42).coerceIn(35,50),p.getBoolean("show_holidays",true),p.getBoolean("sp_holidays",false),
+            p.getBoolean("holidays_off",false),p.getBoolean("weekends_off",false),p.getBoolean("start_on_boot",false),p.getBoolean("sleep_screen",false),p.getBoolean("wake_screen",false),p.getBoolean("force_lock",false))
     }
 }

@@ -9,3 +9,7 @@ CI: unit tests and assembleDebug, then upload APK. Device-specific camera and co
 
 ## 3.2
 Combined 3.1/3.2: adaptive meeting and imminent-meeting layouts, per-meeting progress, tomorrow preview, subtle context transitions, six accent colors and three surface themes, configurable module columns/order and per-module text scaling (75–125%). Tomorrow uses the local calendar day and UTC all-day dates. Device validation remains outstanding.
+
+
+## 3.5
+Adds exchange quote, heavy-rain forecast warning, RainViewer/OSM radar, timer, multiple RTSP cameras, thermal warning, national and optional São Paulo holidays, and opt-in Android boot/wake/screen sleep. Background activity launch and exact alarms depend on OS permission and device policy; screen timeout or optional explicitly authorized device-admin lock never bypasses the lock screen. Forecast warnings are not official civil-defense alerts. Radar is observational, coverage may be missing. Debug signing still varies across fresh runners.

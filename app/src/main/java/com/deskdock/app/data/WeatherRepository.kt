@@ -16,7 +16,7 @@ class WeatherRepository {
         val query = "latitude=$latitude&longitude=$longitude&timezone=auto"
         val forecast = getJson("https://api.open-meteo.com/v1/forecast?$query" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day" +
-            "&hourly=temperature_2m,weather_code,is_day,precipitation_probability,uv_index" +
+            "&hourly=temperature_2m,weather_code,is_day,precipitation_probability,precipitation,uv_index" +
             "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max&forecast_days=4")
         val air = runCatching { getJson("https://air-quality-api.open-meteo.com/v1/air-quality?$query&current=us_aqi,pm2_5") }.getOrNull()
         return Payload(forecast, air)
@@ -51,7 +51,8 @@ class WeatherRepository {
         val hours = (index until minOf(index + 6, times.length())).map { i ->
             HourlyForecast(times.getString(i).substringAfter('T').take(5), hourly.intAt("temperature_2m", i),
                 hourly.intAt("precipitation_probability", i), hourly.intAt("weather_code", i),
-                hourly.intAt("is_day", i)?.let { it == 1 })
+                hourly.intAt("is_day", i)?.let { it == 1 }, hourly.numAt("precipitation",i),
+                runCatching { java.time.LocalDateTime.parse(times.getString(i)).atZone(java.time.ZoneId.of(root.optString("timezone",java.time.ZoneId.systemDefault().id))).toInstant().toEpochMilli() }.getOrNull())
         }
         val dates = daily.getJSONArray("time")
         val formatter = DateTimeFormatter.ofPattern("EEE", Locale("pt", "BR"))
