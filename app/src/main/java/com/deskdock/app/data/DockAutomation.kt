@@ -16,12 +16,13 @@ class DockAdminReceiver:DeviceAdminReceiver()
 object DockAutomation {
     const val WAKE="com.deskdock.app.WAKE"
     const val TIMER="com.deskdock.app.TIMER"
+    const val REMINDER="com.deskdock.app.REMINDER"
     private const val CHANNEL="deskdock_alerts"
     fun prefs(c:Context)=c.getSharedPreferences("deskdock",Context.MODE_PRIVATE)
     fun admin(c:Context)=ComponentName(c,DockAdminReceiver::class.java)
     fun adminEnabled(c:Context)=c.getSystemService(DevicePolicyManager::class.java)?.isAdminActive(admin(c))==true
     fun exactAllowed(c:Context)=Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms()==true
-    private fun pending(c:Context,action:String)=PendingIntent.getBroadcast(c,if(action==WAKE) 51 else 52,
+    private fun pending(c:Context,action:String)=PendingIntent.getBroadcast(c,when(action){WAKE->51;REMINDER->55;else->52},
         Intent(c,DockAlarmReceiver::class.java).setAction(action),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     private fun schedule(c:Context,action:String,at:Long?) {
         val alarm=c.getSystemService(AlarmManager::class.java) ?: return;val pi=pending(c,action)
@@ -38,6 +39,7 @@ object DockAutomation {
         schedule(c,WAKE,next)
     }
     fun scheduleTimer(c:Context,deadline:Long?)=schedule(c,TIMER,deadline)
+    fun scheduleReminder(c:Context,deadline:Long?)=schedule(c,REMINDER,deadline)
     fun setTimer(c:Context,seconds:Long) {
         val end=System.currentTimeMillis()+seconds*1000L
         prefs(c).edit().putLong("timer_end",end).putLong("timer_paused",0).putBoolean("timer_finished",false).apply()
@@ -81,6 +83,7 @@ class DockAlarmReceiver:BroadcastReceiver() {
     override fun onReceive(context:Context,intent:Intent) {
         when(intent.action) {
             DockAutomation.TIMER -> DockAutomation.finishTimer(context)
+            DockAutomation.REMINDER -> NotesStore(context).deliverDue()
             DockAutomation.WAKE -> {
                 val s=DockSettings.read(DockAutomation.prefs(context))
                 if(s.wake && !HealthMonitor.safeMode(context) && s.working(ZonedDateTime.now())) {DockAutomation.wakeDisplay(context);DockAutomation.openOrNotify(context,"Início do expediente")}
@@ -89,6 +92,7 @@ class DockAlarmReceiver:BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_TIME_CHANGED,Intent.ACTION_TIMEZONE_CHANGED,Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 val p=DockAutomation.prefs(context);val s=DockSettings.read(p)
                 DockAutomation.scheduleWake(context)
+                NotesStore(context).deliverDue()
                 val end=p.getLong("timer_end",0)
                 if(end>System.currentTimeMillis()) DockAutomation.scheduleTimer(context,end) else DockAutomation.finishTimer(context)
                 if(intent.action==Intent.ACTION_BOOT_COMPLETED && s.boot && !HealthMonitor.safeMode(context) && (!s.sleep || s.working(ZonedDateTime.now()))) DockAutomation.openOrNotify(context,"DeskDock iniciado")

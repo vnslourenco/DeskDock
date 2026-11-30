@@ -16,7 +16,8 @@ data class DockSettings(
     val rightModules: Set<DockModule> = setOf(DockModule.AGENDA), val sizes: Map<DockModule, Int> = emptyMap(),
     val fx:Boolean=true, val timer:Boolean=true, val radar:Boolean=true, val rainAlert:Boolean=true,
     val thermalAlert:Boolean=true, val thermalThreshold:Int=42, val holidays:Boolean=true, val spHolidays:Boolean=false,
-    val holidaysOff:Boolean=false, val weekendsOff:Boolean=false, val boot:Boolean=false, val sleep:Boolean=false, val wake:Boolean=false, val forceLock:Boolean=false
+    val holidaysOff:Boolean=false, val weekendsOff:Boolean=false, val boot:Boolean=false, val sleep:Boolean=false, val wake:Boolean=false, val forceLock:Boolean=false,
+    val rotate:Boolean=false,val rotateSeconds:Int=30,val world:Boolean=true,val notes:Boolean=true,val workProgress:Boolean=true,val network:Boolean=true,val wifi:Boolean=true,val rss:Boolean=false,val football:Boolean=false
 ) {
     fun working(now:ZonedDateTime)=WorkSchedule.working(now,start,end,weekendsOff,holidaysOff,spHolidays)
     companion object {
@@ -33,6 +34,7 @@ data class DockSettings(
             DockModule.entries.associateWith { p.getInt("size_"+it.name,100).coerceIn(75,125) },
             p.getBoolean("module_fx",true),p.getBoolean("module_timer",true),p.getBoolean("module_radar",true),p.getBoolean("rain_alert",true),
             p.getBoolean("thermal_alert",true),p.getInt("thermal_threshold",42).coerceIn(35,50),p.getBoolean("show_holidays",true),p.getBoolean("sp_holidays",false),
-            p.getBoolean("holidays_off",false),p.getBoolean("weekends_off",false),p.getBoolean("start_on_boot",false),p.getBoolean("sleep_screen",false),p.getBoolean("wake_screen",false),p.getBoolean("force_lock",false))
+            p.getBoolean("holidays_off",false),p.getBoolean("weekends_off",false),p.getBoolean("start_on_boot",false),p.getBoolean("sleep_screen",false),p.getBoolean("wake_screen",false),p.getBoolean("force_lock",false),
+            p.getBoolean("rotate_pages",false),p.getInt("rotate_seconds",30).coerceIn(10,300),p.getBoolean("module_world",true),p.getBoolean("module_notes",true),p.getBoolean("module_work",true),p.getBoolean("module_network",true),p.getBoolean("module_wifi",true),p.getBoolean("module_rss",false),p.getBoolean("module_football",false))
     }
 }

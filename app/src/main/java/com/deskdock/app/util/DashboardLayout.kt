@@ -3,7 +3,7 @@ package com.deskdock.app.util
 import com.deskdock.app.model.CalendarEvent
 
 enum class DockModule(val title: String) {
-    CLOCK("Relógio"), WEATHER("Clima atual"), FORECAST("Previsão"), AGENDA("Agenda"), FX("Dólar"), TIMER("Temporizador")
+    CLOCK("Relógio"), WEATHER("Clima atual"), FORECAST("Previsão"), AGENDA("Agenda"), FX("Dólar"), TIMER("Temporizador"), WORLD("Relógios internacionais"), NOTES("Anotações"), WORK("Expediente"), NETWORK("Internet e Wi-Fi"), RSS("Notícias"), FOOTBALL("Futebol")
 }
 enum class DashboardMode { NORMAL, UPCOMING, MEETING, TOMORROW }
 data class Placement(val left: List<DockModule>, val right: List<DockModule>)

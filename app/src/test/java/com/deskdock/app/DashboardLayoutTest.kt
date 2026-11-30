@@ -24,7 +24,7 @@ class DashboardLayoutTest {
     }
     @Test fun placementAndMalformedOrder() {
         val order = DashboardLayout.order("AGENDA,AGENDA,INVALID,CLOCK")
-        assertEquals(listOf(DockModule.AGENDA,DockModule.CLOCK,DockModule.WEATHER,DockModule.FORECAST,DockModule.FX,DockModule.TIMER),order)
+        assertEquals(listOf(DockModule.AGENDA,DockModule.CLOCK,DockModule.WEATHER,DockModule.FORECAST,DockModule.FX,DockModule.TIMER,DockModule.WORLD,DockModule.NOTES,DockModule.WORK,DockModule.NETWORK,DockModule.RSS,DockModule.FOOTBALL),order)
         val placement = DashboardLayout.place(order,setOf(DockModule.CLOCK),setOf(DockModule.AGENDA,DockModule.CLOCK))
         assertEquals(listOf(DockModule.AGENDA),placement.left)
         assertEquals(listOf(DockModule.CLOCK),placement.right)

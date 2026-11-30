@@ -13,6 +13,7 @@ object SettingsBackup {
         "Aparência" to listOf(b("night_mode","Modo noturno"),b("rest_mode","Modo descanso",false),b("pixel_shift","Proteção contra retenção"),b("animations","Animações"),n("accent","Cor (0 verde, 1 azul, 2 âmbar, 3 lavanda, 4 coral, 5 cinza)",0,0,5),n("surface_theme","Tema (0 grafite, 1 neutro, 2 meia-noite)",0,0,2),n("day_brightness","Brilho diurno (%)",65,5,100),n("night_brightness","Brilho noturno (%)",15,1,100)),
         "Agenda e clima" to listOf(b("show_countdown","Contagem regressiva"),b("adaptive_layout","Layout adaptativo"),b("meeting_progress","Progresso da reunião"),b("agenda_tomorrow","Agenda de amanhã"),b("show_air","Qualidade do ar"),b("show_uv","UV"),b("show_sun","Nascer/pôr do sol"),b("rain_alert","Previsão de chuva forte"),b("forecast_alternate","Alternar previsão",false),n("hourly_seconds","Intervalo previsão horária",60,10,300),n("daily_seconds","Intervalo previsão diária",30,10,300)),
         "Expediente" to listOf(n("work_start","Início (hora)",8,0,23),n("work_end","Fim (hora)",18,0,23),b("weekends_off","Descansar fins de semana",false),b("holidays_off","Respeitar feriados",false),b("sp_holidays","Feriados de São Paulo",false),b("thermal_alert","Alerta térmico"),n("thermal_threshold","Temperatura de alerta (°C)",42,35,50),n("camera_seconds","Tempo da câmera (segundos)",30,10,300)),
+        "Produtividade" to listOf(b("rotate_pages","Rotação automática",false),n("rotate_seconds","Intervalo de rotação (segundos)",30,10,300),b("module_world","Relógios internacionais"),b("module_notes","Anotações e lembretes"),b("module_work","Tempo de expediente"),b("module_network","Monitoramento de internet"),b("module_wifi","Sinal Wi-Fi"),b("module_rss","RSS",false),b("module_football","Futebol",false)),
         "Posição e tamanho" to DockModule.entries.flatMap { listOf(b("right_"+it.name,it.title+" à direita",it==DockModule.AGENDA),n("size_"+it.name,it.title+" (%)",100,75,125)) }
     )
     val fields=groups.values.flatten()
@@ -39,8 +40,8 @@ object SettingsBackup {
         if(input.has("module_order")){
             val raw=input.getString("module_order");require(raw.length<=256)
             val parts=raw.split(",")
-            require(parts.size==DockModule.entries.size && parts.toSet()==DockModule.entries.map{it.name}.toSet())
-            put("module_order",raw)
+            require(parts.distinct().size==parts.size && parts.all{part->DockModule.entries.any{it.name==part}})
+            put("module_order",DashboardLayout.order(raw).joinToString(","){it.name})
         }
         require(length()>0)
     }
