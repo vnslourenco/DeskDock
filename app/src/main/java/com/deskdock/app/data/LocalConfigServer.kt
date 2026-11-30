@@ -40,7 +40,7 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
     private fun html(s:String)=s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;")
     private fun page(content:String)="""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DeskDock</title>
 <style>
-*{box-sizing:border-box}body{font:15px system-ui;margin:0;padding:24px;color:#e8eef5;background:#10151d}main{max-width:1440px;margin:auto}h1{font-size:26px;margin:0 0 6px}h2{font-size:18px;margin:0 0 10px}p,small{color:#b2bfce;line-height:1.5}form{margin-top:18px}fieldset{border:1px solid #394553;border-radius:10px;padding:16px;margin:0 0 12px;min-width:0}legend{color:#c6d8ee;font-weight:650}label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:10px 0}input,button,select{font:inherit;padding:8px;border-radius:6px;border:1px solid #455568;background:#202936;color:#edf3fc}input[type=checkbox],input[type=range]{accent-color:#86b8ff}input[type=number]{width:80px}button{cursor:pointer}button:disabled{opacity:.35;cursor:default}button.primary{background:#86b8ff;color:#101927;border:0;font-weight:700}a{color:#86b8ff}.workspace{display:grid;grid-template-columns:minmax(320px,1.1fr) minmax(350px,1fr);gap:20px;align-items:start}.preview{position:sticky;top:16px;background:#151d28;border:1px solid #394553;border-radius:12px;padding:16px}.tabs,.actions{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tabs button[aria-pressed=true]{border-color:#86b8ff;background:#294368}.screen{background:#050608;border:4px solid #414958;border-radius:12px;padding:12px;min-height:240px}.screenhead{font-weight:650;letter-spacing:2px;font-size:11px;color:var(--accent,#94b4dc);margin-bottom:12px}.columns{display:grid;grid-template-columns:1fr 1fr;gap:10px}.col{min-width:0}.coltitle{font-size:10px;color:#a8b4c4;letter-spacing:1px;margin:0 0 7px}.tile{display:block;width:100%;text-align:left;padding:10px;margin:0 0 7px;background:var(--panel,#10161e);border:1px solid #354454;overflow-wrap:anywhere}.tile.selected{border:2px solid #86b8ff;padding:9px}.tile.off{opacity:.42}.tile b{display:block;color:var(--accent,#94b4dc);font-size:.8em;margin-bottom:5px}.tile span{display:block;font-size:1.1em;color:#ecf1f8}.tile small{font-size:.7em}.empty{padding:12px;color:#8996a6;font-size:12px;border:1px dashed #46515e}.editor{margin:12px 0 0;padding-top:10px;border-top:1px solid #394553}.editor label{justify-content:flex-start}.savebar{margin-top:10px;padding:12px 0}.savebar button{width:100%}details{margin-bottom:12px}summary{cursor:pointer;color:#c6d8ee;font-weight:650;padding:10px} @media(max-width:860px){.workspace{grid-template-columns:1fr}.preview{position:static;grid-row:1}body{padding:12px}}
+*{box-sizing:border-box}[hidden]{display:none!important}body{font:15px system-ui;margin:0;padding:24px;color:#e8eef5;background:#10151d}main{max-width:1440px;margin:auto}h1{font-size:26px;margin:0 0 6px}h2{font-size:18px;margin:0 0 10px}p,small{color:#b2bfce;line-height:1.5}form{margin-top:18px}fieldset{border:1px solid #394553;border-radius:10px;padding:16px;margin:0 0 12px;min-width:0}legend{color:#c6d8ee;font-weight:650}label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:10px 0}input,button,select{font:inherit;padding:8px;border-radius:6px;border:1px solid #455568;background:#202936;color:#edf3fc}input[type=checkbox],input[type=range]{accent-color:#86b8ff}input[type=number]{width:80px}button{cursor:pointer}button:disabled{opacity:.35;cursor:default}button.primary{background:#86b8ff;color:#101927;border:0;font-weight:700}a{color:#86b8ff}.workspace{display:grid;grid-template-columns:minmax(320px,1.1fr) minmax(350px,1fr);gap:20px;align-items:start}.preview{position:sticky;top:16px;background:#151d28;border:1px solid #394553;border-radius:12px;padding:16px}.tabs,.actions{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tabs button[aria-pressed=true]{border-color:#86b8ff;background:#294368}.screen{background:#050608;border:4px solid #414958;border-radius:12px;padding:12px;min-height:240px}.screenhead{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-weight:650;font-size:11px;color:var(--accent,#94b4dc);margin-bottom:8px}.screenhead .brand{flex:1;letter-spacing:1px}.headpill{border-radius:5px;background:var(--panel,#10161e);padding:5px;color:#dbe6f1}.miniNav{display:flex;gap:4px;margin:0 0 10px}.miniNav button{flex:1;font-size:10px;padding:5px}.miniNav button[aria-pressed=true]{background:#24344a;border-color:#94b4dc}.tile span{white-space:pre-line}.previewOptions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}.previewOptions label{margin:0;justify-content:flex-start}.previewNote{font-size:12px;color:#a8b4c4;padding:8px 0}.restSample{padding:45px 10px;text-align:center;font-size:34px}.restSample small{display:block;font-size:13px}.tile .progress{height:5px;border-radius:3px;background:linear-gradient(to right,var(--accent) 45%,#343f50 45%);margin-top:6px}.offList{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.offList button{font-size:11px}.columns{display:grid;grid-template-columns:1fr 1fr;gap:10px}.col{min-width:0}.coltitle{font-size:10px;color:#a8b4c4;letter-spacing:1px;margin:0 0 7px}.tile{display:block;width:100%;text-align:left;padding:10px;margin:0 0 7px;background:var(--panel,#10161e);border:1px solid #354454;overflow-wrap:anywhere}.tile.selected{border:2px solid #86b8ff;padding:9px}.tile.off{opacity:.42}.tile b{display:block;color:var(--accent,#94b4dc);font-size:.8em;margin-bottom:5px}.tile span{display:block;font-size:1.1em;color:#ecf1f8}.tile small{font-size:.7em}.empty{padding:12px;color:#8996a6;font-size:12px;border:1px dashed #46515e}.editor{margin:12px 0 0;padding-top:10px;border-top:1px solid #394553}.editor label{justify-content:flex-start}.savebar{margin-top:10px;padding:12px 0}.savebar button{width:100%}details{margin-bottom:12px}summary{cursor:pointer;color:#c6d8ee;font-weight:650;padding:10px} @media(max-width:860px){.workspace{grid-template-columns:1fr}.preview{position:static;grid-row:1}body{padding:12px}}
 </style></head><body><main><h1>DeskDock · Configuração local</h1>"""+content+"</main></body></html>"
     private fun response(socket:Socket,status:String,body:String){
         val data=page(body).toByteArray(Charsets.UTF_8)
@@ -71,7 +71,7 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
             val v=SettingsBackup.value(prefs,f);val value=if(v is Boolean){if(v)"1" else "0"}else v.toString()
             append("<input type='hidden' name='"+f.key+"' value='"+value+"'>")
         }
-        append("</div><aside class='preview'><h2>Prévia dos painéis</h2><small>Dados de exemplo. Selecione um módulo para editar sua posição e tamanho. As proporções reais variam com o dispositivo e as reuniões.</small><div class='tabs' id='tabs'></div><div class='screen' id='screen'><div class='screenhead'>DESKDOCK · <span id='pageName'></span></div><div class='columns'><div class='col'><p class='coltitle'>ESQUERDA</p><div id='left'></div></div><div class='col'><p class='coltitle'>DIREITA</p><div id='right'></div></div></div></div><div class='editor' id='editor'></div><small>Relógio e expediente compartilham posição e tamanho entre os painéis. Módulos desativados aparecem esmaecidos para facilitar a organização.</small><div class='savebar'><button class='primary' type='submit'>Enviar para aprovação no celular</button></div><button type='button' id='resetLayout'>Restaurar layout padrão</button><noscript><p>Ative JavaScript para editar a prévia.</p></noscript></aside></div></form>")
+        append("</div><aside class='preview'><h2>Prévia dos painéis</h2><small>Dados de exemplo. Selecione um módulo para editar. A prévia mostra os controles e os módulos ativos, mas não é uma captura pixel a pixel do celular.</small><div class='tabs' id='tabs'></div><div class='previewOptions'><label>Simular <select id='scenario'><option value='day'>Expediente</option><option value='meeting'>Reunião</option><option value='tomorrow'>Agenda encerrada</option><option value='night'>Fora do expediente</option><option value='rain'>Chuva forte</option><option value='hot'>Bateria quente</option></select></label></div><div class='screen' id='screen'><div class='screenhead' id='screenHeader'></div><div class='miniNav' id='miniNav'></div><div class='restSample' id='restSample' hidden>19:30<small>Modo descanso · toque para configurações</small></div><div class='columns' id='columns'><div class='col'><p class='coltitle'>ESQUERDA</p><div id='left'></div></div><div class='col'><p class='coltitle'>DIREITA</p><div id='right'></div></div></div></div><div id='previewNote' class='previewNote'></div><div class='offList' id='offList'></div><div class='editor' id='editor'></div><small>Relógio e expediente compartilham posição e tamanho entre os painéis. Configurações de tempo, alertas e proteção da tela são comportamentais; a prévia não executa essas funções.</small><div class='savebar'><button class='primary' type='submit'>Enviar para aprovação no celular</button></div><button type='button' id='resetLayout'>Restaurar layout padrão</button><noscript><p>Ative JavaScript para editar a prévia.</p></noscript></aside></div></form>")
         val modules=JSONObject().apply{DockModule.entries.forEach{put(it.name,it.title)}}
         val groups=org.json.JSONArray().apply{ProductivityLogic.groups.forEach{g->put(org.json.JSONArray(g.map{it.name}))}}
         val names=org.json.JSONArray(ProductivityLogic.names)
@@ -121,27 +121,69 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
     companion object { private val PREVIEW_SCRIPT = """
 const f=document.getElementById('settings'), by=id=>document.getElementById(id), field=k=>f.elements.namedItem(k);
 let page=0, selected=null;
-const samples={CLOCK:'14:30',WEATHER:'26 °C · Parcialmente nublado',FORECAST:'15h 26° · 16h 25° · 17h 24°',AGENDA:'Próxima reunião · 15:00',FX:'R$ 5,5000',TIMER:'00:05:00',WORLD:'São Paulo 14:30 · Moscou 20:30',NOTES:'Lembrete de exemplo',WORK:'Expediente até 17:00',NETWORK:'Internet · 24 ms · Wi-Fi',RSS:'Manchetes das fontes cadastradas',FOOTBALL:'Último resultado · próximo jogo'};
+const samples={CLOCK:'14:30',WEATHER:'26 °C · Parcialmente nublado',FORECAST:'15h 26° · 16h 25° · 17h 24°',AGENDA:'Próxima reunião · 15:00',FX:'R$ 5,5000',TIMER:'00:05:00',WORLD:'São Paulo 14:30\nMoscou 20:30',NOTES:'Lembrete de exemplo',WORK:'Expediente até 17:00',NETWORK:'Internet · 24 ms · Wi-Fi',RSS:'Notícia de exemplo · Agência Brasil',FOOTBALL:'Configure time e token para receber placares'};
 const keys={WEATHER:'module_weather',FORECAST:'module_weather',AGENDA:'module_agenda',FX:'module_fx',TIMER:'module_timer',WORLD:'module_world',NOTES:'module_notes',WORK:'module_work',RSS:'module_rss',FOOTBALL:'module_football'};
 const colors=['#94b4dc','#76b0f7','#e5b371','#c1a9f7','#ee989d','#e0e5eb'], panels=['#10161e','#151517','#0c0f14'];
 const order=()=>field('module_order').value.split(',');const isRight=m=>field('right_'+m).value==='1';const size=m=>Number(field('size_'+m).value);
-const enabled=m=>m==='CLOCK'||(m==='NETWORK'?(field('module_network').checked||field('module_wifi').checked):!!field(keys[m])?.checked);
+const on=k=>!!field(k)?.checked, val=k=>field(k)?.value||'';
+const enabled=m=>m==='CLOCK'||(m==='NETWORK'?(on('module_network')||on('module_wifi')):on(keys[m]));
 const col=r=>order().filter(m=>groups[page].includes(m)&&isRight(m)===r);
+const visiblePages=()=>groups.map((g,i)=>i).filter(i=>i===0||groups[i].some(m=>m!=='CLOCK'&&enabled(m)));
 function button(label,fn,disabled=false){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.onclick=fn;return b}
 function swap(delta){const list=col(isRight(selected)),i=list.indexOf(selected),other=list[i+delta];if(!other)return;const all=order(),a=all.indexOf(selected),b=all.indexOf(other);[all[a],all[b]]=[all[b],all[a]];field('module_order').value=all.join(',');render()}
+function sample(m,scenario){
+ if(m==='CLOCK')return (scenario==='night'?'19:30':'14:30')+'\nSegunda-feira, 30 de novembro'+(on('show_holidays')?'\nPróximo feriado · 25/12 · Natal':'');
+ if(m==='WEATHER')return '26 °C · Parcialmente nublado\nSens. 27° · chuva 30%\nMín. 18° / máx. 29°\nUmidade 65%'+(on('show_uv')?' · UV 5':'')+(on('show_air')?' · AQI 42':'')+(on('show_sun')?'\nSol 05:10 / 18:45':'')+(on('rain_alert')&&scenario==='rain'?'\nPrevisão de chuva forte · 16h':'')+(on('module_radar')?'\n[Abrir radar de chuva]':'');
+ if(m==='FORECAST')return on('forecast_alternate')?'PRÓXIMAS HORAS · 15h 26° · 16h 25°\nAlterna para dias após '+val('hourly_seconds')+' s; volta após '+val('daily_seconds')+' s':'PRÓXIMAS HORAS · 15h 26° · 16h 25°\nPRÓXIMOS DIAS · Ter 19°/27° · Qua 20°/28°';
+ if(m==='AGENDA'){
+  if(scenario==='meeting')return 'REUNIÃO EM ANDAMENTO\nReunião de exemplo'+(on('show_countdown')?'\nTermina em 25 min':'')+(on('meeting_progress')?'\n14:00 – 15:00 · 58%':'');
+  if(scenario==='tomorrow')return 'Sem mais reuniões hoje'+(on('agenda_tomorrow')?'\nAMANHÃ · 09:00 · Reunião de exemplo':'');
+  return 'PRÓXIMA REUNIÃO\n15:00 · Reunião de exemplo'+(on('show_countdown')?'\nEm 30 min':'');
+ }
+ if(m==='WORK')return scenario==='night'?'Fora do expediente':'Expediente '+val('work_start').padStart(2,'0')+'h – '+val('work_end').padStart(2,'0')+'h\nTempo restante · exemplo';
+ if(m==='NETWORK')return [on('module_network')?'Internet conectada\n24 ms · resposta HTTPS\nQuedas observadas: 0':'',on('module_wifi')?'Wi-Fi · −53 dBm · Excelente':''].filter(Boolean).join('\n');
+ return samples[m];
+}
 function paint(){
- const screen=by('screen');screen.style.setProperty('--accent',colors[Number(field('accent').value)]||colors[0]);screen.style.setProperty('--panel',panels[Number(field('surface_theme').value)]||panels[0]);
- by('pageName').textContent=names[page].toUpperCase();
+ const scenario=by('scenario').value,screen=by('screen'),night=scenario==='night'&&on('night_mode'),rest=scenario==='night'&&on('rest_mode');
+ screen.style.setProperty('--accent',night?'#8a9bb3':colors[Number(val('accent'))]||colors[0]);screen.style.setProperty('--panel',night?'#0a0d11':panels[Number(val('surface_theme'))]||panels[0]);
+ const head=by('screenHeader');head.replaceChildren();const brand=document.createElement('span');brand.className='brand';brand.textContent='DESKDOCK · '+(scenario==='hot'&&on('thermal_alert')?'Bateria quente':names[page]);head.append(brand);
+ const pill=text=>{const el=document.createElement('span');el.className='headpill';el.textContent=text;head.append(el)};
+ if(on('module_battery'))pill('85% · '+(scenario==='hot'?Number(val('thermal_threshold'))+1:36)+'°');
+ if(on('module_camera'))pill('Câmera');if(on('module_radar')&&!on('module_weather'))pill('Radar');pill('Status');pill('Ajustes');
+ const nav=by('miniNav');nav.replaceChildren();visiblePages().forEach(i=>{const b=button(names[i],()=>{page=i;selected=null;render()});b.setAttribute('aria-pressed',String(i===page));nav.append(b)});
+ head.hidden=rest;nav.hidden=rest;by('columns').hidden=rest;by('restSample').hidden=!rest;
+ const focused=page===0&&scenario==='meeting'&&on('adaptive_layout')&&on('module_agenda');
+ const columns=by('columns');columns.style.gridTemplateColumns=focused?(isRight('AGENDA')?'1fr 1.45fr':'1.45fr 1fr'):'1fr 1fr';
+ const off=by('offList');off.replaceChildren();
  for(const r of [false,true]){
-  const node=by(r?'right':'left');node.replaceChildren();const list=col(r);
-  if(!list.length){const e=document.createElement('div');e.className='empty';e.textContent='Coluna vazia';node.append(e)}
+  const node=by(r?'right':'left');node.replaceChildren();const list=col(r).filter(enabled);
+  node.parentElement.hidden=!list.length;
+  if(!list.length)continue;
   list.forEach(m=>{
-   const b=button('',()=>{selected=m;render()});b.className='tile'+(m===selected?' selected':'')+(enabled(m)?'':' off');b.style.fontSize=(14*size(m)/100)+'px';
+   const b=button('',()=>{selected=m;render()});b.className='tile'+(m===selected?' selected':'');b.style.fontSize=(14*size(m)/100)+'px';
    const name=document.createElement('b');name.textContent=labels[m];
-   const v=document.createElement('span');v.textContent=m==='WORK'?'Expediente '+field('work_start').value.padStart(2,'0')+'h – '+field('work_end').value.padStart(2,'0')+'h':samples[m];
-   const meta=document.createElement('small');meta.textContent=size(m)+'%'+(enabled(m)?'':' · desativado');b.append(name,v,meta);node.append(b);
+   const v=document.createElement('span');v.textContent=sample(m,scenario);
+   const meta=document.createElement('small');meta.textContent=size(m)+'%';b.append(name,v,meta);
+   if((m==='AGENDA'&&scenario==='meeting'&&on('meeting_progress'))||(m==='WORK'&&scenario!=='night')){const bar=document.createElement('div');bar.className='progress';b.append(bar)}
+   node.append(b);
   })
  }
+ if(!col(false).some(enabled)||!col(true).some(enabled))columns.style.gridTemplateColumns='1fr';
+ order().filter(m=>groups[page].includes(m)&&!enabled(m)).forEach(m=>{off.append(button(labels[m]+' · desativado',()=>{selected=m;render()}))});
+ const notes=[];
+ if(!visiblePages().includes(page))notes.push('Painel desativado no aparelho; ative algum módulo para exibi-lo.');
+ if(rest)notes.push('Modo descanso: somente o relógio aparece fora do expediente.');
+ notes.push('Brilho simulado: '+val(scenario==='night'?'night_brightness':'day_brightness')+'%.');
+ notes.push(on('rotate_pages')?'Rotação: '+val('rotate_seconds')+' s; pausa em reuniões.':'Rotação manual.');
+ if(on('module_camera'))notes.push('Câmera: retorno após '+val('camera_seconds')+' s.');
+ if(on('pixel_shift'))notes.push('Proteção contra retenção ativa.');
+ if(on('animations'))notes.push('Transições suaves ativas.');
+ notes.push(on('weekends_off')?'Segunda a sexta.':'Todos os dias.');
+ if(on('holidays_off'))notes.push('Expediente respeita feriados'+(on('sp_holidays')?' nacionais e de SP.': ' nacionais.'));
+ else if(on('show_holidays'))notes.push('Feriados exibidos'+(on('sp_holidays')?' com calendário de SP.':'.'));
+ if(on('thermal_alert'))notes.push('Alerta térmico a partir de '+val('thermal_threshold')+'°C.');
+ by('previewNote').textContent=notes.join(' ');
 }
 function render(){
  by('tabs').replaceChildren();names.forEach((n,i)=>{const b=button(n,()=>{page=i;selected=null;render()});b.setAttribute('aria-pressed',String(i===page));by('tabs').append(b)});
@@ -153,6 +195,8 @@ function render(){
  const label=document.createElement('label'),value=document.createElement('span'),range=document.createElement('input');value.textContent='Tamanho do texto: '+size(selected)+'%';range.type='range';range.min=75;range.max=125;range.value=size(selected);range.oninput=()=>{field('size_'+selected).value=range.value;value.textContent='Tamanho do texto: '+range.value+'%';paint()};label.append(value,range);editor.append(label)
 }
 by('resetLayout').onclick=()=>{field('module_order').value=defaultOrder.join(',');defaultOrder.forEach(m=>{field('right_'+m).value=defaultRight.includes(m)?'1':'0';field('size_'+m).value='100'});selected=null;render()};
-f.addEventListener('input',event=>{if(event.target.name)paint()});render();
+by('scenario').onchange=paint;
+const contextual={show_uv:0,show_air:0,show_sun:0,rain_alert:0,show_countdown:0,adaptive_layout:0,meeting_progress:0,agenda_tomorrow:0,module_world:1,module_notes:1,module_timer:1,module_network:2,module_wifi:2,module_rss:3,module_football:3};
+f.addEventListener('input',event=>{const k=event.target.name;if(!k)return;if(k in contextual){page=contextual[k];selected=null;if(k==='meeting_progress'||k==='adaptive_layout')by('scenario').value='meeting';if(k==='agenda_tomorrow')by('scenario').value='tomorrow';if(k==='rain_alert')by('scenario').value='rain';render()}else{if(k==='night_mode'||k==='rest_mode'||k==='night_brightness')by('scenario').value='night';if(k==='thermal_alert'||k==='thermal_threshold')by('scenario').value='hot';paint()}});render();
 """ }
 }

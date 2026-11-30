@@ -303,7 +303,7 @@ class MainActivity : Activity() {
         val scope=uiScope ?: return
         val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(Color.BLACK)}
         val caption=TextView(this).apply{setTextColor(Color.WHITE);gravity=Gravity.CENTER;text="Carregando radar…"}
-        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Mapa de chuva com sua posição marcada"}
+        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Mapa de chuva centrado na Grande São Paulo"}
         val controls=LinearLayout(this).apply{gravity=Gravity.CENTER}
         val credit=TextView(this).apply{setTextColor(Color.LTGRAY);text="Weather data by RainViewer · © OpenStreetMap contributors";gravity=Gravity.CENTER;setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
         body.addView(caption,LinearLayout.LayoutParams(-1,-2))

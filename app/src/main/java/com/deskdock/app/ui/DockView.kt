@@ -161,8 +161,7 @@ class DockView(context: Context) : FrameLayout(context) {
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
         val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL) }
         val pages=ProductivityLogic.pages(allEnabled)
-        val priority=prefs.rotate && prefs.agenda && ProductivityLogic.meetingPriority(current.events,s.now,validDate && s.calendar.error==null && s.calendar.updated!=null)
-        val page=if(priority || requestedPage !in pages)0 else requestedPage
+        val page=if(requestedPage !in pages)0 else requestedPage
         val pageChanged=shownPage!=page
         shownPage=page
         val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
