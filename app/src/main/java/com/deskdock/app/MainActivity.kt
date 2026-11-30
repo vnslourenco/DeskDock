@@ -147,8 +147,8 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
-        camera.stopSession()
-        uiScope?.cancel(); uiScope = null; forecastJob = null;rotationJob=null
+        uiScope?.cancel(); uiScope = null;
+        camera.stopSession(); forecastJob = null;rotationJob=null
         information.stop()
         controller.stop()
         super.onPause()
@@ -220,6 +220,8 @@ class MainActivity : Activity() {
         val name=EditText(this).apply{hint="Nome (ex.: Rua)";setSingleLine();setText(old?.name.orEmpty())}
         val url=EditText(this).apply{hint="rtsp://…"; inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI;setText(old?.url.orEmpty())}
         val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(name);addView(url)}
+        val testButton=Button(this).apply{text="Testar vídeo (LibVLC)"}
+        body.addView(testButton)
         val builder=AlertDialog.Builder(this).setTitle(if(old==null)"Adicionar câmera" else "Editar câmera")
             .setMessage("O endereço e as credenciais ficam neste aparelho.").setView(body)
             .setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
@@ -227,6 +229,12 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this).setTitle("Excluir "+old.name+"?").setPositiveButton("Excluir"){_,_->camera.stopSession();list.removeAt(index!!);saveCameras(list)}.setNegativeButton("Cancelar",null).show()
         }
         val dialog=builder.create()
+        testButton.setOnClickListener{
+            val u=url.text.toString().trim()
+            if(!CameraStore.valid(u)){url.error="Informe uma URL RTSP válida";return@setOnClickListener}
+            dialog.hide()
+            camera.open(u,settings.cameraSeconds,test=true,onClosed={if(!isFinishing && !isDestroyed && uiScope!=null)dialog.show() else dialog.dismiss()})
+        }
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val n=name.text.toString().trim();val u=url.text.toString().trim()
             if(n.isBlank())name.error="Informe um nome"

@@ -11,8 +11,9 @@ android {
         applicationId = "com.deskdock.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "3.7.1"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 41
+        versionName = "3.7.2"
     }
 
     buildTypes {
@@ -28,9 +29,5 @@ android {
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
-    // 1.8.0 is used intentionally for broader RTSP camera compatibility.
-    val media3Version = "1.8.0"
-    implementation("androidx.media3:media3-exoplayer:$media3Version")
-    implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
-    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("org.videolan.android:libvlc-all:3.6.5")
 }

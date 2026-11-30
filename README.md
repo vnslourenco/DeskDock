@@ -27,3 +27,6 @@ Three dashboards with optional rotation and meeting priority; world clocks, loca
 
 ## 3.7.1
 Browser setup listens on fixed TCP 8765 for each explicitly started Wi-Fi session. Robust bounded form parser handles ordinary Chromium headers and opaque origins with mandatory session code and phone confirmation. Error pages have actionable messages. Application theme uses blue/neutral/amber/lavender/coral, no green theme accents. External map/video imagery is not recolored.
+
+## 3.7.2
+Camera playback uses VideoLAN LibVLC 3.6.5 (ARM64/ARMv7 APK). It tries TCP and UDP with hardware and software decoding, bounds startup attempts, starts automatic return only when playback and video output are reported, and supports a draft URL video test and audio mute. Camera credentials remain in the Android Keystore vault and are not included in app error messages. Physical camera validation is required. LibVLC is provided by VideoLAN under its applicable LGPL license; see https://code.videolan.org/videolan/libvlcjni and https://www.videolan.org/legal.html for source and license information.
