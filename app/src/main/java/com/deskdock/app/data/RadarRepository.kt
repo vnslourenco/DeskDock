@@ -23,7 +23,7 @@ class RadarRepository(private val context:Context) {
         val c=connection(url)
         return try{check(c.responseCode in 200..299);c.inputStream.use{BitmapFactory.decodeStream(it) ?: error("Tile inválido")}}finally{c.disconnect()}
     }
-    fun latest(zoom:Int):Frame {
+    fun latest(zoom:Int,aspect:Double=2.0):Frame {
         runCatching { if(HttpResponseCache.getInstalled()==null) HttpResponseCache.install(File(context.cacheDir,"radar_http"),16L*1024*1024) }
         val data=json("https://api.rainviewer.com/public/weather-maps.json")
         val frames=data.getJSONObject("radar").getJSONArray("past")
@@ -31,14 +31,14 @@ class RadarRepository(private val context:Context) {
         val frame=frames.getJSONObject(frames.length()-1)
         val host=data.getString("host");check(URL(host).protocol=="https" && URL(host).host=="tilecache.rainviewer.com")
         val path=frame.getString("path");check(path.startsWith("/"))
-        val view=RadarViewport.view(zoom)
-        val out=Bitmap.createBitmap(view.side,view.side,Bitmap.Config.ARGB_8888)
+        val view=RadarViewport.view(zoom,aspect)
+        val out=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(out);canvas.drawColor(Color.rgb(32,40,47))
         val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         fun layer(z:Int,radar:Boolean){
             val factor=1 shl (zoom-z);val n=1 shl z
             val size=256*factor
-            for(y in RadarViewport.tileRange(view.top,view.side,factor))for(x in RadarViewport.tileRange(view.left,view.side,factor)){
+            for(y in RadarViewport.tileRange(view.top,view.height,factor))for(x in RadarViewport.tileRange(view.left,view.width,factor)){
                 if(Thread.currentThread().isInterrupted)throw InterruptedException()
                 if(y !in 0 until n)continue
                 val tx=Math.floorMod(x,n)
@@ -50,8 +50,8 @@ class RadarRepository(private val context:Context) {
         try {
             layer(zoom,false)
             layer(minOf(zoom,RadarViewport.MAX_RADAR),true)
-            paint.color=Color.WHITE;canvas.drawCircle(view.side/2f,view.side/2f,8f,paint)
-            paint.color=Color.rgb(32,100,200);canvas.drawCircle(view.side/2f,view.side/2f,5f,paint)
+            paint.color=Color.WHITE;canvas.drawCircle(view.width/2f,view.height/2f,8f,paint)
+            paint.color=Color.rgb(32,100,200);canvas.drawCircle(view.width/2f,view.height/2f,5f,paint)
             HttpResponseCache.getInstalled()?.flush()
             return Frame(out,frame.getLong("time")*1000)
         }catch(e:Exception){out.recycle();throw e}

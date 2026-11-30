@@ -44,3 +44,6 @@ Camera update: optional secondary URL, separate draft stream tests, single optio
 
 ## 3.8.1
 Restore the 3.7.4 camera editor: name, single RTSP URL, video test, save/delete. Remove secondary stream selection and ONVIF/PTZ implementation and controls. Existing encrypted camera entries remain readable; additional legacy fields are ignored and dropped on next save. Retain LibVLC, audio, snapshot, zoom, optional mini preview and optional two-camera mosaic, each using its own single URL. No change to camera device configuration. Physical testing pending.
+
+## 3.8.2
+Radar uses a full-screen dialog with compact toolbar and landscape map composed to the measured aspect ratio (no stretch). Center and horizontal geographic coverage remain unchanged; the base map is rendered at twice the pixel width, while radar retains its native zoom limit. Attribution remains visible. Device validation pending.

@@ -82,7 +82,7 @@ class MainActivity : Activity() {
     private var pageIndex=0
     private val defaultZones=ProductivityLogic.DEFAULT_ZONES
     private var lastBrightness = -1f
-    private var radarDialog:AlertDialog?=null
+    private var radarDialog:android.app.Dialog?=null
     private val cameraStore by lazy{CameraStore(prefs)}
     private var localServer:LocalConfigServer?=null
     private var localDialog:AlertDialog?=null
@@ -371,37 +371,60 @@ class MainActivity : Activity() {
     }
     private fun showRadar() {
         val scope=uiScope ?: return
-        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(Color.BLACK)}
-        val caption=TextView(this).apply{setTextColor(Color.WHITE);gravity=Gravity.CENTER;text="Carregando radar…"}
-        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Mapa de chuva centrado na Grande São Paulo"}
-        val controls=LinearLayout(this).apply{gravity=Gravity.CENTER}
-        val credit=TextView(this).apply{setTextColor(Color.LTGRAY);text="Weather data by RainViewer · © OpenStreetMap contributors";gravity=Gravity.CENTER;setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
-        body.addView(caption,LinearLayout.LayoutParams(-1,-2))
+        radarDialog?.dismiss()
+        stopMini()
+        val dialog=android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(10,14,20))}
+        val toolbar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(8,0,8,0)}
+        val caption=TextView(this).apply{setTextColor(Color.WHITE);textSize=12f;gravity=Gravity.CENTER_VERTICAL;text="Radar · carregando…";maxLines=2}
+        toolbar.addView(caption,LinearLayout.LayoutParams(0,-2,1f))
+        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setBackgroundColor(Color.BLACK);contentDescription="Mapa de chuva centrado na Grande São Paulo"}
+        val credit=TextView(this).apply{setTextColor(Color.LTGRAY);textSize=10f;text="Weather data by RainViewer · © OpenStreetMap contributors";gravity=Gravity.CENTER;setPadding(4,3,4,3);setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
+        body.addView(toolbar,LinearLayout.LayoutParams(-1,-2))
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
-        body.addView(credit,LinearLayout.LayoutParams(-1,-2));body.addView(controls,LinearLayout.LayoutParams(-1,-2))
-        val dialog=AlertDialog.Builder(this).setView(body).create()
-        var job:Job?=null;var bitmap:Bitmap?=null;var zoom=RadarViewport.LOCAL
+        body.addView(credit,LinearLayout.LayoutParams(-1,-2))
+        dialog.setContentView(body)
+        var job:Job?=null;var bitmap:Bitmap?=null;var zoom=RadarViewport.LOCAL;var generation=0
         fun fetch(){
-            job?.cancel();caption.text="Carregando observação de radar…"
+            if(image.width<=0 || image.height<=0)return
+            val request=++generation
+            job?.cancel();caption.text="Radar · carregando…"
+            val requestedZoom=zoom
+            val aspect=image.width.toDouble()/image.height
             job=scope.launch {
+                var fresh:Bitmap?=null
                 try {
-                    val requestedZoom=zoom
-                    val frame=withContext(Dispatchers.IO){RadarRepository(applicationContext).latest(requestedZoom)}
-                    if(!dialog.isShowing){frame.bitmap.recycle();return@launch}
-                    image.setImageBitmap(frame.bitmap);bitmap?.recycle();bitmap=frame.bitmap
+                    val frame=withContext(Dispatchers.IO){
+                        val value=RadarRepository(applicationContext).latest(requestedZoom,aspect)
+                        fresh=value.bitmap
+                        value
+                    }
+                    if(!dialog.isShowing || request!=generation)return@launch
+                    image.setImageBitmap(frame.bitmap);bitmap?.recycle();bitmap=frame.bitmap;fresh=null
                     val stamp=Instant.ofEpochMilli(frame.time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-                    caption.text=(if(requestedZoom==RadarViewport.LOCAL)"Grande São Paulo" else "Sudeste / região de SP")+" · "+stamp+" · "+RadarViewport.view(requestedZoom).km.toInt()+" km de largura · radar ampliado"
-                } catch(e:CancellationException){throw e}
-                catch(_:Exception){caption.text=if(bitmap==null)"Radar indisponível · tente atualizar" else "Falha no novo enquadramento · imagem anterior preservada"}
+                    caption.text=(if(requestedZoom==RadarViewport.LOCAL)"Grande SP" else "Região ampliada")+" · "+stamp+" · "+RadarViewport.view(requestedZoom,aspect).km.toInt()+" km"
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){if(request==generation){HealthMonitor.record(this@MainActivity,"Radar",e);caption.text=if(bitmap==null)"Radar indisponível" else "Falha ao atualizar · mapa anterior"}}
+                finally{fresh?.recycle()}
             }
         }
-        controls.addView(Button(this).apply{text="Região ampliada";setOnClickListener{zoom=RadarViewport.REGION;fetch()}})
-        controls.addView(Button(this).apply{text="Grande SP";setOnClickListener{zoom=RadarViewport.LOCAL;fetch()}})
-        controls.addView(Button(this).apply{text="Atualizar";setOnClickListener{fetch()}})
-        controls.addView(Button(this).apply{text="Fechar";setOnClickListener{dialog.dismiss()}})
-        dialog.setOnDismissListener{job?.cancel();image.setImageDrawable(null);bitmap?.recycle();bitmap=null;if(radarDialog===dialog)radarDialog=null}
+        fun control(title:String,action:()->Unit){
+            toolbar.addView(Button(this).apply{text=title;isAllCaps=false;textSize=11f;minHeight=0;minimumHeight=0;setPadding(12,5,12,5);setOnClickListener{action()}},LinearLayout.LayoutParams(-2,-2))
+        }
+        control("Grande SP"){zoom=RadarViewport.LOCAL;fetch()}
+        control("Região"){zoom=RadarViewport.REGION;fetch()}
+        control("Atualizar"){fetch()}
+        control("Fechar"){dialog.dismiss()}
+        dialog.setOnDismissListener{generation++;job?.cancel();image.setImageDrawable(null);bitmap?.recycle();bitmap=null;if(radarDialog===dialog)radarDialog=null;dashboard.post{syncMini()}}
         radarDialog=dialog
-        dialog.show();dialog.window?.setLayout(-1,-1);fetch()
+        dialog.show()
+        dialog.window?.apply{
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
+            setLayout(-1,-1)
+            decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        image.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->if(r-l>0 && b-t>0 && (r-l!=or-ol || b-t!=ob-ot))fetch()}
+        image.post{if(job==null && dialog.isShowing)fetch()}
     }
     private fun checkAlerts(s:DashboardState) {
         val temp=s.battery.temperatureC
