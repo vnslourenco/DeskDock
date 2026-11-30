@@ -185,7 +185,7 @@ class MainActivity : Activity() {
             return stamp + if(status.loading) " · atualizando" else if(status.error != null) " · " + status.error else ""
         }
         val network = getSystemService(ConnectivityManager::class.java)
-        val capabilities = network.getNetworkCapabilities(network.activeNetwork)
+        val capabilities = network?.let { it.getNetworkCapabilities(it.activeNetwork) }
         val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         val message = "Internet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
             "\n\nClima: " + format(s.weatherStatus) + "\n" + s.location +
