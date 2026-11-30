@@ -2,6 +2,11 @@ package com.deskdock.app.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.view.TextureView
+import android.view.ViewGroup
+import android.view.ScaleGestureDetector
+import android.view.MotionEvent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -18,7 +23,13 @@ import com.deskdock.app.util.CameraAttempt
 import com.deskdock.app.util.CameraPlaybackPlan
 import java.util.concurrent.Executors
 
-class CameraSession(context:Context,private val report:(String?)->Unit):FrameLayout(context){
+class CameraSession(context:Context,private val compact:Boolean=false,private val report:(String?)->Unit):FrameLayout(context){
+    var onSnapshot:((Bitmap)->Unit)?=null
+    var onStreamChange:(()->Unit)?=null
+    var onPtz:(()->Unit)?=null
+    var onExpand:(()->Unit)?=null
+    var onNotice:((String)->Unit)?=null
+    private var zoom=1f
     private val handler=Handler(Looper.getMainLooper())
     private val layout=VLCVideoLayout(context)
     private val status=TextView(context).apply{
@@ -26,15 +37,20 @@ class CameraSession(context:Context,private val report:(String?)->Unit):FrameLay
         setPadding(24,12,24,12);setBackgroundColor(Color.argb(220,16,22,30))
     }
     private fun button(title:String,action:()->Unit)=TextView(context).apply{
-        text=title;textSize=16f;gravity=Gravity.CENTER;setTextColor(Color.WHITE)
-        setPadding(24,12,24,12);setBackgroundColor(Color.argb(220,16,22,30));setOnClickListener{action()}
+        text=title;textSize=13f;gravity=Gravity.CENTER;setTextColor(Color.WHITE)
+        setPadding(12,8,12,8);setBackgroundColor(Color.argb(220,16,22,30));setOnClickListener{action()}
     }
     private val retryButton=button("Tentar novamente"){if(active)startAttempts()}
     private val audioButton=button("Som: desligado"){muted=!muted;applyVolume()}
     private val close=button("Fechar ×"){stopSession()}
+    private val streamButton=button("Stream"){onStreamChange?.invoke()}
+    private val snapshotButton=button("Foto"){val bitmap=snapshot();if(bitmap!=null)onSnapshot?.invoke(bitmap) else onNotice?.invoke("Vídeo ainda não disponível")}
+    private val ptzButton=button("PTZ"){onPtz?.invoke()}
+    private val zoomButton=button("Zoom 1×"){setZoom(1f)}
+    private val detector=ScaleGestureDetector(context,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){override fun onScale(d:ScaleGestureDetector):Boolean{setZoom((zoom*d.scaleFactor).coerceIn(1f,4f));return true}})
     private val controls=LinearLayout(context).apply{
         orientation=LinearLayout.HORIZONTAL;gravity=Gravity.END
-        addView(retryButton);addView(audioButton);addView(close)
+        addView(retryButton);addView(streamButton);addView(snapshotButton);addView(ptzButton);addView(zoomButton);addView(audioButton);addView(close)
     }
     private var lib:LibVLC?=null
     private var player:MediaPlayer?=null
@@ -58,29 +74,37 @@ class CameraSession(context:Context,private val report:(String?)->Unit):FrameLay
         setBackgroundColor(Color.BLACK);visibility=GONE;elevation=20f
         addView(layout,LayoutParams(-1,-1))
         addView(status,LayoutParams(-1,-2,Gravity.CENTER))
-        addView(controls,LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply{topMargin=12;marginEnd=12})
+        val bar=android.widget.HorizontalScrollView(context).apply{isHorizontalScrollBarEnabled=false;addView(controls)}
+        addView(bar,LayoutParams(-1,-2,Gravity.TOP or Gravity.END))
+        bar.visibility=if(compact)GONE else VISIBLE
+        if(compact)addView(View(context).apply{setOnClickListener{onExpand?.invoke()}},LayoutParams(-1,-1))
+        else layout.setOnTouchListener{_,event->detector.onTouchEvent(event);true}
     }
     fun open(address:String,seconds:Int,test:Boolean=false,onClosed:(()->Unit)?=null){
         stopSession()
         this.url=address;this.seconds=seconds;this.test=test;finished=onClosed
-        active=true;muted=true;visibility=VISIBLE;startAttempts()
+        active=true;muted=true;setZoom(1f);streamButton.visibility=if(onStreamChange!=null)VISIBLE else GONE;ptzButton.visibility=if(onPtz!=null)VISIBLE else GONE;visibility=VISIBLE;startAttempts()
     }
+    private fun setZoom(value:Float){zoom=value;layout.scaleX=value;layout.scaleY=value;zoomButton.text="Zoom "+String.format(java.util.Locale.US,"%.1f",value)+"×"}
+    private fun texture(v:View):TextureView?{if(v is TextureView)return v;if(v is ViewGroup)for(i in 0 until v.childCount){texture(v.getChildAt(i))?.let{return it}};return null}
+    fun snapshot():Bitmap?=if(ready)runCatching{texture(layout)?.takeIf{it.isAvailable && it.width>0 && it.height>0}?.bitmap}.getOrNull() else null
+    fun changeStream(address:String){if(active && address!=url){url=address;startAttempts()}}
     private fun startAttempts(){
         handler.removeCallbacksAndMessages(null)
         index=0;lastError="";retryButton.visibility=GONE;connect()
     }
     private fun connect(){
         if(!active)return
-        val mode=CameraPlaybackPlan.next(index) ?: run{
+        val mode=CameraPlaybackPlan.next(index).takeIf{!compact || index<2} ?: run{
             release();status.visibility=VISIBLE
-            status.text="Não foi possível reproduzir a câmera.\n"+lastError+"\nLibVLC: TCP e UDP, hardware e software testados.\nConfira a mesma URL no VLC do celular."
+            status.text=if(compact)"Vídeo indisponível" else "Não foi possível reproduzir a câmera.\n"+lastError+"\nConfira a mesma URL no VLC do celular."
             retryButton.visibility=VISIBLE;report("LibVLC · "+lastError);return
         }
         release()
         val g=++generation
         playing=false;videoOut=false;ready=false
         status.visibility=VISIBLE
-        status.text="Conectando câmera · LibVLC\n"+mode.label+"\nTentativa "+(index+1)+"/"+CameraPlaybackPlan.attempts.size
+        status.text=if(compact)"Conectando…" else "Conectando câmera · LibVLC\n"+mode.label+"\nTentativa "+(index+1)+"/"+CameraPlaybackPlan.attempts.size
         retryButton.visibility=GONE
         try{
             val options=arrayListOf("--network-caching=600","--no-video-title-show")
@@ -171,5 +195,6 @@ class CameraSession(context:Context,private val report:(String?)->Unit):FrameLay
         release();url="";visibility=GONE
         val cb=finished;finished=null;cb?.invoke()
     }
+    fun dispose(){stopSession();cleanup.shutdown()}
     fun isOpen()=active
 }

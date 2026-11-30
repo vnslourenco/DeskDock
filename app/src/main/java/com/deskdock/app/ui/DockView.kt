@@ -61,6 +61,7 @@ class DockView(context: Context) : FrameLayout(context) {
     private val header = row()
     private val navigation = row()
     private val body = row()
+    val cameraPreviewHost=FrameLayout(context).apply{visibility=GONE;setBackgroundColor(Color.BLACK)}
     private val left = column()
     private val right = column()
     private val leftScroll = scroll(left)
@@ -120,6 +121,7 @@ class DockView(context: Context) : FrameLayout(context) {
         body.gravity = Gravity.TOP
         body.addView(leftScroll, LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1f).apply { marginEnd = dp(15) })
         body.addView(rightScroll, LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1.06f))
+        body.addView(cameraPreviewHost,LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,.75f).apply{marginStart=dp(7)})
         restScreen.gravity = Gravity.CENTER
         restScreen.setBackgroundColor(Color.BLACK)
         addView(restScreen, LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
@@ -167,7 +169,7 @@ class DockView(context: Context) : FrameLayout(context) {
         val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
         lastState = s; lastSettings = prefs
         if (prefs.rest && !working) {
-            shell.visibility = GONE; restScreen.visibility = VISIBLE
+            shell.visibility = GONE; cameraPreviewHost.visibility=GONE; restScreen.visibility = VISIBLE
             val key=listOf(s.now/60_000,prefs,foreground)
             if(key==restKey && !force)return
             restKey=key;restScreen.removeAllViews()
@@ -177,6 +179,7 @@ class DockView(context: Context) : FrameLayout(context) {
             return
         }
         restScreen.visibility = GONE; shell.visibility = VISIBLE
+        cameraPreviewHost.visibility=if(page==0 && prefs.camera && prefs.cameraMini && newMode==DashboardMode.NORMAL)VISIBLE else GONE
         if (rebuildHeader || header.childCount == 0) {
             header.removeAllViews()
             val brand = column()
