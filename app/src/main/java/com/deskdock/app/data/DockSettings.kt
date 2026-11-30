@@ -1,12 +1,17 @@
 package com.deskdock.app.data
 import android.content.SharedPreferences
+import com.deskdock.app.util.DockModule
+import com.deskdock.app.util.DashboardLayout
 
 data class DockSettings(
     val weather: Boolean = true, val agenda: Boolean = true, val battery: Boolean = true, val camera: Boolean = true,
     val uv: Boolean = true, val air: Boolean = true, val sun: Boolean = true, val countdown: Boolean = true,
     val cameraSeconds: Int = 30, val hourlySeconds: Int = 60, val dailySeconds: Int = 30, val alternate: Boolean = false,
     val dayBrightness: Int = 65, val nightBrightness: Int = 15, val start: Int = 8, val end: Int = 18,
-    val rest: Boolean = false, val shift: Boolean = true, val accent: Int = 0, val night: Boolean = true
+    val rest: Boolean = false, val shift: Boolean = true, val accent: Int = 0, val night: Boolean = true,
+    val adaptive: Boolean = true, val progress: Boolean = true, val tomorrow: Boolean = true, val animations: Boolean = true,
+    val theme: Int = 0, val order: List<DockModule> = DashboardLayout.defaultOrder,
+    val rightModules: Set<DockModule> = setOf(DockModule.AGENDA), val sizes: Map<DockModule, Int> = emptyMap()
 ) {
     companion object {
         fun read(p: SharedPreferences) = DockSettings(
@@ -15,6 +20,10 @@ data class DockSettings(
             p.getInt("camera_seconds", 30).coerceIn(10,300), p.getInt("hourly_seconds",60).coerceIn(10,300), p.getInt("daily_seconds",30).coerceIn(10,300),
             p.getBoolean("forecast_alternate", false), p.getInt("day_brightness",65).coerceIn(5,100), p.getInt("night_brightness",15).coerceIn(1,100),
             p.getInt("work_start",8).coerceIn(0,23), p.getInt("work_end",18).coerceIn(0,23),
-            p.getBoolean("rest_mode",false), p.getBoolean("pixel_shift",true), p.getInt("accent",0).coerceIn(0,2), p.getBoolean("night_mode",true))
+            p.getBoolean("rest_mode",false), p.getBoolean("pixel_shift",true), p.getInt("accent",0).coerceIn(0,5), p.getBoolean("night_mode",true),
+            p.getBoolean("adaptive_layout",true), p.getBoolean("meeting_progress",true), p.getBoolean("agenda_tomorrow",true), p.getBoolean("animations",true),
+            p.getInt("surface_theme",0).coerceIn(0,2), DashboardLayout.order(p.getString("module_order",null)),
+            DockModule.entries.filter { p.getBoolean("right_"+it.name,it == DockModule.AGENDA) }.toSet(),
+            DockModule.entries.associateWith { p.getInt("size_"+it.name,100).coerceIn(75,125) })
     }
 }

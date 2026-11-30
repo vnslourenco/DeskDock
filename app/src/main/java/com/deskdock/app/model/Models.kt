@@ -20,5 +20,6 @@ data class DashboardState(
     val calendarSource: String = "", val weather: WeatherSnapshot? = null,
     val weatherStatus: ServiceStatus = ServiceStatus(), val location: String = "",
     val battery: BatteryInfo = BatteryInfo(null, null), val batteryStatus: ServiceStatus = ServiceStatus(),
-    val cameraStatus: ServiceStatus = ServiceStatus()
+    val cameraStatus: ServiceStatus = ServiceStatus(),
+    val tomorrowEvents: List<CalendarEvent> = emptyList(), val agendaDate: String? = null
 )

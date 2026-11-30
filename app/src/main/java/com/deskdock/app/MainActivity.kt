@@ -20,6 +20,8 @@ import com.deskdock.app.model.ServiceStatus
 import com.deskdock.app.ui.CameraSession
 import com.deskdock.app.ui.DockView
 import com.deskdock.app.util.Agenda
+import com.deskdock.app.util.DockModule
+import com.deskdock.app.util.DashboardLayout
 import kotlinx.coroutines.*
 import java.time.Instant
 import java.time.ZoneId
@@ -121,7 +123,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun settingsMenu() {
-        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmera RTSP","Diagnóstico e permissões")
+        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmera RTSP","Diagnóstico e permissões","Posição e tamanho dos módulos")
         AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
             .setItems(categories) { _, which -> when(which) {
                 0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true) }
@@ -133,10 +135,15 @@ class MainActivity : Activity() {
                     number("Fim do expediente (0–23)","work_end",18,0,23)
                     number("Brilho de dia (%)","day_brightness",65,5,100)
                     number("Brilho fora do expediente (%)","night_brightness",15,1,100)
-                    choice("Cor de destaque","accent",arrayOf("Verde água","Azul","Âmbar"))
+                    choice("Cor de destaque","accent",arrayOf("Verde água","Azul","Âmbar","Lavanda","Coral","Monocromático"))
+                    choice("Tema dos painéis","surface_theme",arrayOf("Grafite azulado","Neutro","Meia-noite"))
+                    check("Animações suaves","animations",true)
                 }
                 2 -> form(categories[2]) {
                     check("Contagem regressiva","show_countdown",true)
+                    check("Dashboard adaptativo (reuniões)","adaptive_layout",true)
+                    check("Barra de progresso da reunião","meeting_progress",true)
+                    check("Mostrar agenda de amanhã","agenda_tomorrow",true)
                     check("Qualidade do ar","show_air",true)
                     check("Índice UV","show_uv",true)
                     check("Nascer e pôr do sol","show_sun",true)
@@ -148,7 +155,67 @@ class MainActivity : Activity() {
                     if(item == 0) cameraConfig() else form("Tempo de exibição") { number("Retorno ao painel (segundos)","camera_seconds",30,10,300) }
                 }.setNegativeButton("Fechar",null).show()
                 4 -> diagnostics()
+                5 -> layoutSettings()
             } }.setNegativeButton("Fechar",null).show()
+    }
+    private fun layoutSettings() {
+        val order = settings.order.toMutableList()
+        val right = settings.rightModules.toMutableSet()
+        val sizes = settings.sizes.toMutableMap()
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,8,24,8) }
+        fun draw() {
+            body.removeAllViews()
+            body.addView(TextView(this).apply { text = "Defina a coluna, a ordem de cima para baixo e o tamanho de cada módulo. As escolhas ficam salvas."; setPadding(0,0,0,12) })
+            order.forEachIndexed { index,module ->
+                val block = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                block.addView(TextView(this).apply { text = module.title; textSize = 18f })
+                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val position = Spinner(this).apply {
+                    adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Esquerda","Direita"))
+                    setSelection(if(module in right) 1 else 0)
+                    onItemSelectedListener = object: AdapterView.OnItemSelectedListener {
+                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                        override fun onItemSelected(parent: AdapterView<*>?,view: View?,position: Int,id: Long) {
+                            if(position == 1) right.add(module) else right.remove(module)
+                        }
+                    }
+                }
+                line.addView(position,LinearLayout.LayoutParams(0,-2,1f))
+                fun move(delta: Int) {
+                    val to = index + delta
+                    if(to in order.indices) { order.removeAt(index); order.add(to,module); draw() }
+                }
+                line.addView(Button(this).apply { text = "↑"; isEnabled = index > 0; contentDescription = "Mover para cima"; setOnClickListener { move(-1) } })
+                line.addView(Button(this).apply { text = "↓"; isEnabled = index < order.lastIndex; contentDescription = "Mover para baixo"; setOnClickListener { move(1) } })
+                block.addView(line)
+                val sizeText = TextView(this).apply { text = "Tamanho: "+(sizes[module] ?: 100)+"%" }
+                block.addView(sizeText)
+                block.addView(SeekBar(this).apply {
+                    max = 50; progress = (sizes[module] ?: 100)-75
+                    setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
+                        override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                        override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+                        override fun onProgressChanged(seekBar: SeekBar?,progress: Int,fromUser: Boolean) {
+                            sizes[module] = progress+75; sizeText.text = "Tamanho: "+(progress+75)+"%"
+                        }
+                    })
+                })
+                body.addView(block)
+            }
+        }
+        draw()
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this).setTitle("Organizar dashboard").setView(scroll)
+            .setPositiveButton("Salvar") { _,_ ->
+                val edit = prefs.edit().putString("module_order",order.joinToString(","){it.name})
+                DockModule.entries.forEach { edit.putBoolean("right_"+it.name,it in right).putInt("size_"+it.name,sizes[it] ?: 100) }
+                edit.apply(); applySettings()
+            }
+            .setNeutralButton("Restaurar padrão") { _,_ ->
+                val edit = prefs.edit().remove("module_order")
+                DockModule.entries.forEach { edit.remove("right_"+it.name).remove("size_"+it.name) }
+                edit.apply(); applySettings()
+            }.setNegativeButton("Cancelar",null).show()
     }
     private inner class SettingsForm(val body: LinearLayout) {
         val writers = mutableListOf<(SharedPreferences.Editor) -> Unit>()
