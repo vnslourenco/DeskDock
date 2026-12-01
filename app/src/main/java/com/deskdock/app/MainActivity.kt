@@ -679,6 +679,9 @@ class MainActivity : Activity() {
             },initial.year,initial.monthValue-1,initial.dayOfMonth).show()
         }})
         body.addView(Button(this).apply{this.text="Remover horário";setOnClickListener{due=0;refreshDue()}})
+        val categories=com.deskdock.app.util.ReminderCategory.entries
+        val category=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,categories.map{it.label});setSelection(categories.indexOf(com.deskdock.app.util.ReminderCategory.from(old?.category)).coerceAtLeast(0))}
+        body.addView(TextView(this).apply{this.text="Categoria do alerta"});body.addView(category)
         val repeatKeys=com.deskdock.app.util.ReminderSchedule.repeats
         val repeat=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("Uma vez / anotação","Diariamente","Semanalmente","Mensalmente","Dias selecionados"));setSelection(repeatKeys.indexOf(old?.repeat ?: "once").coerceAtLeast(0))}
         body.addView(TextView(this).apply{this.text="Repetição"});body.addView(repeat)
@@ -698,7 +701,7 @@ class MainActivity : Activity() {
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val value=text.text.toString().trim();val key=repeatKeys[repeat.selectedItemPosition]
             val mask=if(key=="days")days.mapIndexed{i,d->if(d.isChecked)1 shl i else 0}.sum() else 127
-            try{notesStore.put(old?.id.orEmpty(),value,due,key,mask,sound.isChecked,visual.isChecked);refreshProductivity();dialog.dismiss();if(due>0)requestNotificationPermission();syncReminder()}
+            try{notesStore.put(old?.id.orEmpty(),value,due,key,mask,sound.isChecked,visual.isChecked,categories[category.selectedItemPosition.coerceIn(categories.indices)].key);refreshProductivity();dialog.dismiss();if(due>0)requestNotificationPermission();syncReminder()}
             catch(e:com.deskdock.app.util.ReminderSchedule.Invalid){text.error=e.message;Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()}
             catch(e:Exception){text.error="Falha ao salvar. Confira o diagnóstico."}
         }}
@@ -895,19 +898,19 @@ class MainActivity : Activity() {
         val n=notesStore.pending().firstOrNull()
         if(n==null){if(alertOverlay!=null){dismissReminder();syncMini()};return}
         if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog!=null)return
-        if(alertKey==n.id+":"+n.pendingAt+":"+n.text && alertOverlay!=null)return
+        val key=n.id+":"+n.pendingAt+":"+n.text+":"+n.category+":"+settings.accent
+        if(alertKey==key && alertOverlay!=null)return
         dismissBrief();dismissReminder();hideSaver();stopMini()
-        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER}
-        val message=TextView(this).apply{text=n.text;textSize=34f;gravity=Gravity.CENTER;setTextColor(Color.WHITE);setPadding(16,12,16,12)}
-        body.addView(ScrollView(this).apply{addView(message)},LinearLayout.LayoutParams(-1,0,1f))
-        val actions=LinearLayout(this).apply{gravity=Gravity.CENTER}
-        actions.addView(overlayButton("Concluir"){notesStore.acknowledge(n.id);dismissReminder();refreshProductivity();syncReminder();syncMini()})
-        actions.addView(overlayButton("Adiar 10 min"){notesStore.snooze(n.id);dismissReminder();refreshProductivity();syncReminder();syncMini()})
-        actions.addView(overlayButton("Dispensar"){notesStore.acknowledge(n.id);dismissReminder();refreshProductivity();syncReminder();syncMini()})
-        body.addView(actions)
-        val stamp=Instant.ofEpochMilli(n.pendingAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-        val v=overlay("LEMBRETE",stamp,body);alertKey=n.id+":"+n.pendingAt+":"+n.text;alertOverlay=v;root.addView(v,FrameLayout.LayoutParams(-1,-1))
+        fun resolve(snooze:Boolean){
+            runCatching{if(snooze)notesStore.snooze(n.id) else notesStore.acknowledge(n.id)}
+                .onSuccess{dismissReminder();refreshProductivity();syncReminder();syncMini()}
+                .onFailure{HealthMonitor.record(this,"Alerta",it);Toast.makeText(this,"Não foi possível atualizar o lembrete.",Toast.LENGTH_SHORT).show()}
+        }
+        val v=com.deskdock.app.ui.ReminderOverlay(this,n,settings.accent,settings.animations,onComplete={resolve(false)},onSnooze={resolve(true)},onDismiss={resolve(false)})
+        alertKey=key;alertOverlay=v
+        root.addView(v,FrameLayout.LayoutParams(-1,-1))
     }
+
     private fun dismissBrief(){briefJob?.cancel();briefJob=null;morningOverlay?.let{root.removeView(it)};morningOverlay=null}
     private fun checkMorningBrief(){
         if(!settings.morningBrief || HealthMonitor.safeMode(this) || !hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog!=null || alertOverlay!=null || morningOverlay!=null)return

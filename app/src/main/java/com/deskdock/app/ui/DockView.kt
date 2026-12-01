@@ -364,7 +364,7 @@ class DockView(context: Context) : FrameLayout(context) {
         notes.take(6).forEach{n->
             add(c,label(n.text,16f,foreground,true),7)
             if(n.due>0){val whenText=Instant.ofEpochMilli(n.due).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-                add(c,label((if(n.due<=now)"Vencido · " else "Lembrete · ")+whenText,12f,if(n.due<=now)Color.rgb(245,174,112) else muted),3)}
+                add(c,label((if(n.pendingAt>0)"Pendente · " else if(n.notified)"Encerrado · " else "Programado · ")+com.deskdock.app.util.ReminderCategory.from(n.category).label+" · "+whenText,12f,if(n.due<=now)Color.rgb(245,174,112) else muted),3)}
         }
         if(notes.size>6)add(c,label("Mais "+(notes.size-6)+" · toque para gerenciar",12f,muted),6)
         c.setOnClickListener{onNotesRequested?.invoke()}
