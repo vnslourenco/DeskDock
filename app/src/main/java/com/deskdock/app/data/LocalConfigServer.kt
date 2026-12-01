@@ -13,7 +13,7 @@ import com.deskdock.app.util.DashboardLayout
 import com.deskdock.app.util.ProductivityLogic
 
 /** Bounded concurrent private-LAN HTTP server. Session + CSRF authentication; settings changes require phone approval. */
-class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPreferences,private val password:LocalPassword,private val tasks:TaskStore,private val tasksChanged:()->Unit,private val notes:NotesStore,private val notesChanged:()->Unit,private val propose:(JSONObject,(String)->Unit)->Boolean):Closeable {
+class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPreferences,private val password:LocalPassword,private val tasks:TaskStore,private val tasksChanged:()->Unit,private val notes:NotesStore,private val notesChanged:()->Unit,private val energy:EnergyStore,private val water:HydrationStore,private val waterChanged:()->Unit,private val propose:(JSONObject,(String)->Unit)->Boolean):Closeable {
     private val server=ServerSocket().also{ socket ->
         try{socket.reuseAddress=true;socket.bind(InetSocketAddress(ip,LocalConfigHttp.PORT),8);socket.soTimeout=1000}
         catch(e:IOException){runCatching{socket.close()};throw e}
@@ -102,7 +102,7 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
     private fun login()="<section class='service' style='max-width:460px;margin:32px auto'><h2>Entrar no DeskDock</h2><p>Acesso local. Use exclusivamente sua rede Wi-Fi de confiança; HTTP não é criptografado.</p><form method='post' action='/login'><label>Senha <input name='password' type='password' required minlength='8' maxlength='128' autocomplete='current-password'></label><button class='primary'>Entrar</button></form></section>"
     private fun nav(current:String)=buildString{
         append("<nav class='nav'>")
-        listOf("" to "Início","settings" to "Configurações","tasks" to "Tarefas","reminders" to "Lembretes","status" to "Conexão").forEach{(path,label)->append("<a href='/"+path+"'"+(if(path==current)" aria-current='page'" else "")+">"+label+"</a>")}
+        listOf("" to "Início","settings" to "Configurações","tasks" to "Tarefas","reminders" to "Lembretes","hydration" to "Hidratação","energy" to "Energia","status" to "Conexão").forEach{(path,label)->append("<a href='/"+path+"'"+(if(path==current)" aria-current='page'" else "")+">"+label+"</a>")}
         append("</nav>")
     }
     private fun home(session:Session)=nav("")+"<div class='pagehead'><div><h2>Central DeskDock</h2><p>Painel de gerenciamento na sua rede local</p></div><span class='chip'>● Conectado</span></div><div class='homegrid'><a class='service' href='/settings'><small>PAINÉIS</small><h2>Configurações</h2><p>Organize módulos, layout, aparência e rotação.</p></a><a class='service' href='/tasks'><small>PRODUTIVIDADE</small><h2>"+tasks.load().count{!it.done}+" tarefas pendentes</h2><p>Cadastre e gerencie tarefas.</p></a><a class='service' href='/reminders'><small>ALERTAS</small><h2>"+notes.load().count{it.due>0 && !it.notified}+" lembretes ativos</h2><p>Horário, repetição, som e destaque visual.</p></a><a class='service' href='/status'><small>CONEXÃO LOCAL</small><h2>Servidor web</h2><p>Diagnóstico e estado das solicitações.</p></a></div><form method='post' action='/logout'><input type='hidden' name='code' value='"+session.csrf+"'><button>Sair da sessão</button></form>"
@@ -147,6 +147,28 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
             append("<form method='post' action='/note-delete'>"+hidden(n)+"<button class='danger'>Excluir</button></form></div></section>")
         }
     }
+    private fun waterPage(session:Session):String=buildString{
+        val w=water.status(DockSettings.read(prefs).waterGoal)
+        append(nav("hydration")+"<h2>Hidratação</h2><section class='service'><h2>"+w.today+" / "+w.goal+" ml</h2><progress value='"+w.today.coerceAtMost(w.goal)+"' max='"+w.goal+"'></progress><div class='actions'>")
+        listOf(200,300,500).forEach{append("<form method='post' action='/water-add'><input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='ml' value='"+it+"'><button>+"+it+" ml</button></form>")}
+        append("</div><form method='post' action='/water-add'><input type='hidden' name='code' value='"+session.csrf+"'><label>Outro volume (ml)<input type='number' name='ml' min='1' max='2000' required></label><button>Registrar</button></form></section><h2>Últimos sete dias</h2>")
+        w.days.forEach{(date,ml)->append("<p>"+html(date)+" · "+ml+" ml</p>")}
+    }
+    private fun energyPage():String=buildString{
+        val s=energy.status;val m=s.sample
+        val fmt=java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
+        fun at(t:Long)=java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault()).format(fmt)
+        append(nav("energy")+"<h2>Energia e bateria</h2><p>Dados observados enquanto o DeskDock está em execução. A proteção não desliga o carregador.</p><div class='homegrid'>")
+        listOf("BATERIA" to (m?.percent?.let{"$it%"} ?: "—"),"TEMPERATURA" to (m?.temperature?.let{"$it °C"} ?: "—"),"ALIMENTAÇÃO" to (when(m?.plugged){true->"Conectada";false->"Desconectada";null->"—"}),"PROTEÇÃO" to ("Nível "+s.stage),"CORRENTE" to (m?.currentMa?.let{"$it mA"} ?: "Indisponível"),"TENSÃO" to (m?.voltageMv?.let{"$it mV"} ?: "Indisponível"),"AUTONOMIA" to (s.minutes?.let{"~"+it/60+"h "+it%60+"min"} ?: "Sem estimativa")).forEach{(k,v)->append("<section class='service'><small>"+k+"</small><h2>"+html(v)+"</h2></section>")}
+        append("</div><h2>Interrupções observadas</h2>")
+        val events=energy.events()
+        if(events.isEmpty())append("<p>Nenhuma mudança observada.</p>")
+        events.take(50).forEach{append("<p>"+at(it.at)+" · "+(if(it.plugged)"Restabelecida" else "Desconectada")+"</p>")}
+        val history=energy.history()
+        append("<h2>Histórico de sete dias</h2><p>Amostras a cada cinco minutos, quando ativo. Intervalos sem dados não comprovam disponibilidade.</p><div style='overflow:auto;max-height:480px'><table style='width:100%;text-align:left'><thead><tr><th>Horário</th><th>Carga</th><th>Temperatura</th><th>Energia</th><th>Corrente</th><th>Tensão</th></tr></thead><tbody>")
+        history.forEach{h->append("<tr><td>"+at(h.at)+"</td><td>"+(h.percent?.let{"$it%"} ?: "—")+"</td><td>"+(h.temperature?.let{"$it °C"} ?: "—")+"</td><td>"+(when(h.plugged){true->"Sim";false->"Não";null->"—"})+"</td><td>"+(h.currentMa ?: "—")+"</td><td>"+(h.voltageMv ?: "—")+"</td></tr>")}
+        append("</tbody></table></div><p><a href='/energy'>Atualizar</a></p>")
+    }
     private fun handle(socket:Socket){
         socket.soTimeout=4000
         var back="/"
@@ -178,12 +200,12 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
             if(req.method=="GET"){
                 if(req.path=="/favicon.ico"){response(socket,"204 No Content","");return}
                 if(session==null){response(socket,"200 OK",login());return}
-                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/reminders"->response(socket,"200 OK",remindersPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));"/approval"->response(socket,"200 OK",approval(session));"/status"->response(socket,"200 OK",statusPage(session));else->fail(socket,"404 Not Found","Página não encontrada.")}
+                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/reminders"->response(socket,"200 OK",remindersPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));"/hydration"->response(socket,"200 OK",waterPage(session));"/energy"->response(socket,"200 OK",energyPage());"/approval"->response(socket,"200 OK",approval(session));"/status"->response(socket,"200 OK",statusPage(session));else->fail(socket,"404 Not Found","Página não encontrada.")}
                 return
             }
             if(req.method!="POST" || session==null || !MessageDigest.isEqual(session.csrf.toByteArray(),req.form["code"].orEmpty().toByteArray())){fail(socket,"403 Forbidden","Sessão expirada ou formulário antigo. Entre novamente e reabra a página.");return}
             val data=req.form
-            back=when{req.path.startsWith("/task-")->"/tasks";req.path.startsWith("/note-")->"/reminders";req.path=="/save"->"/settings";else->"/"}
+            back=when{req.path.startsWith("/task-")->"/tasks";req.path.startsWith("/note-")->"/reminders";req.path=="/water-add"->"/hydration";req.path=="/save"->"/settings";else->"/"}
             when(req.path){
                 "/logout"->{synchronized(authLock){sessions.remove(sid)};redirect(socket,"/","deskdock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")}
                 "/task-put","/task-toggle","/task-delete"->{
@@ -213,6 +235,7 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
                     }
                     notesChanged();redirect(socket,"/reminders")
                 }
+                "/water-add"->{water.add(data["ml"]?.toIntOrNull() ?: 0,DockSettings.read(prefs).waterGoal);waterChanged();redirect(socket,"/hydration")}
                 "/save"->{
                     if(data["baseline"]!=SettingsBackup.fingerprint(prefs)){fail(socket,"409 Conflict","As configurações foram alteradas desde que esta página foi aberta. Recarregue para evitar sobrescrever alterações.","/settings");return}
                     val json=SettingsBackup.fromForm(data)
@@ -241,8 +264,8 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
     companion object { private val PREVIEW_SCRIPT = """
 const f=document.getElementById('settings'), by=id=>document.getElementById(id), field=k=>f.elements.namedItem(k);
 let page=0, selected=null;
-const samples={CLOCK:'14:30',WEATHER:'26 °C · Parcialmente nublado',FORECAST:'15h 26° · 16h 25° · 17h 24°',AGENDA:'Próxima reunião · 15:00',FX:'R$ 5,5000',TIMER:'00:05:00',WORLD:'São Paulo 14:30\nMoscou 20:30',NOTES:'Lembrete de exemplo',WORK:'Expediente até 17:00',NETWORK:'Internet · 24 ms · Wi-Fi',RSS:'Notícia de exemplo · G1 / ge',FOOTBALL:'Corinthians · último resultado / próximo jogo',TASKS:'2 tarefas pendentes',WEEK:'Próximos 7 dias · compromissos'};
-const keys={WEATHER:'module_weather',FORECAST:'module_weather',AGENDA:'module_agenda',FX:'module_fx',TIMER:'module_timer',WORLD:'module_world',NOTES:'module_notes',WORK:'module_work',RSS:'module_rss',FOOTBALL:'module_football',TASKS:'module_tasks',WEEK:'module_week'};
+const samples={CLOCK:'14:30',WEATHER:'26 °C · Parcialmente nublado',FORECAST:'15h 26° · 16h 25° · 17h 24°',AGENDA:'Próxima reunião · 15:00',FX:'R$ 5,5000',TIMER:'00:05:00',WORLD:'São Paulo 14:30\nMoscou 20:30',NOTES:'Lembrete de exemplo',WORK:'Expediente até 17:00',NETWORK:'Internet · 24 ms · Wi-Fi',RSS:'Notícia de exemplo · G1 / ge',FOOTBALL:'Corinthians · último resultado / próximo jogo',TASKS:'2 tarefas pendentes',WEEK:'Próximos 7 dias · compromissos',HYDRATION:'800 / 2000 ml · +200 / +300 / +500'};
+const keys={WEATHER:'module_weather',FORECAST:'module_weather',AGENDA:'module_agenda',FX:'module_fx',TIMER:'module_timer',WORLD:'module_world',NOTES:'module_notes',WORK:'module_work',RSS:'module_rss',FOOTBALL:'module_football',TASKS:'module_tasks',WEEK:'module_week',HYDRATION:'module_hydration'};
 const colors=['#94b4dc','#76b0f7','#e5b371','#c1a9f7','#ee989d','#e0e5eb'], panels=['#10161e','#151517','#0c0f14'];
 const order=()=>field('module_order').value.split(',');const isRight=m=>field('right_'+m).value==='1';const size=m=>Number(field('size_'+m).value);
 const on=k=>!!field(k)?.checked, val=k=>field(k)?.value||'';
@@ -321,7 +344,7 @@ const settingGroups=[...document.querySelectorAll('.settinggroup')],groupNav=by(
 function filterSettings(){const q=search.value.trim().toLocaleLowerCase('pt-BR');settingGroups.forEach(g=>{let matched=0;g.querySelectorAll('.settingrow').forEach(r=>{const ok=!q||r.textContent.toLocaleLowerCase('pt-BR').includes(q);r.hidden=!ok;if(ok)matched++});g.hidden=q?matched===0:g.dataset.group!==activeGroup});groupNav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(!q&&b.textContent===activeGroup)))}
 settingGroups.forEach(g=>groupNav.append(button(g.dataset.group,()=>{activeGroup=g.dataset.group;search.value='';filterSettings()})));search.addEventListener('input',filterSettings);filterSettings();
 let saving=false;f.addEventListener('submit',e=>{if(saving){e.preventDefault();return}saving=true;by('saveState').textContent='Enviando configurações…';by('saveButton').disabled=true});window.addEventListener('pageshow',()=>{saving=false;by('saveButton').disabled=false;by('saveState').textContent='Pronto para salvar.'});
-const contextual={show_uv:0,show_air:0,show_sun:0,rain_alert:0,show_countdown:0,adaptive_layout:0,meeting_progress:0,agenda_tomorrow:0,module_world:1,module_notes:1,module_timer:1,module_network:2,module_wifi:2,module_rss:3,module_football:3,module_tasks:1,module_week:1,camera_mini:0,panel_1:1,panel_2:2,panel_3:3,filter_news:3};
+const contextual={show_uv:0,show_air:0,show_sun:0,rain_alert:0,show_countdown:0,adaptive_layout:0,meeting_progress:0,agenda_tomorrow:0,module_world:1,module_notes:1,module_timer:1,module_network:2,module_wifi:2,module_rss:3,module_football:3,module_tasks:1,module_week:1,module_hydration:1,camera_mini:0,panel_1:1,panel_2:2,panel_3:3,filter_news:3};
 f.addEventListener('input',event=>{const k=event.target.name;if(!k)return;if(k in contextual){page=contextual[k];selected=null;if(k==='meeting_progress'||k==='adaptive_layout')by('scenario').value='meeting';if(k==='agenda_tomorrow')by('scenario').value='tomorrow';if(k==='rain_alert')by('scenario').value='rain';render()}else{if(k==='night_mode'||k==='rest_mode'||k==='night_brightness')by('scenario').value='night';if(k==='thermal_alert'||k==='thermal_threshold')by('scenario').value='hot';paint()}});render();
 """ }
 }

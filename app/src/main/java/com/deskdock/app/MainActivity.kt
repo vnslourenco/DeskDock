@@ -104,6 +104,18 @@ class MainActivity : Activity() {
     private var previewRetryAt=0L
     private var pageIndex=0
     private val defaultZones=ProductivityLogic.DEFAULT_ZONES
+    private val energyStore by lazy{com.deskdock.app.data.EnergyStore(applicationContext)}
+    private val waterStore by lazy{com.deskdock.app.data.HydrationStore(applicationContext)}
+    private var power=com.deskdock.app.data.EnergyStatus()
+    private var waterReminderAt=0L
+    private var waterWorkSince=0L
+    private var lux:Float?=null
+    private var brightnessSmoothed:Float?=null
+    private val sensors by lazy{getSystemService(android.hardware.SensorManager::class.java)}
+    private val lightListener=object:android.hardware.SensorEventListener{
+        override fun onAccuracyChanged(s:android.hardware.Sensor?,a:Int){}
+        override fun onSensorChanged(e:android.hardware.SensorEvent){val value=e.values.firstOrNull()?.takeIf{it.isFinite()&&it>=0} ?: return;lux=if(lux==null)value else lux!!*.8f+value*.2f;if(uiScope!=null && settings.adaptiveBrightness)brightness(System.currentTimeMillis())}
+    }
     private var lastBrightness = -1f
     private var radarDialog:android.app.Dialog?=null
     private val cameraStore by lazy{CameraStore(prefs)}
@@ -125,6 +137,7 @@ class MainActivity : Activity() {
         controller = DashboardController(applicationContext)
         information=InformationController(applicationContext)
         dashboard = DockView(this).apply {
+            onWaterAdd={addWater(it)};onWaterHistory={waterMenu()};onEnergyRequested={energyMenu()}
             onRefreshRequested = { controller.refreshAll(); information.refreshAll() }
             onSettingsRequested = { settingsMenu() }
             onCameraRequested = { openCamera() }
@@ -151,7 +164,7 @@ class MainActivity : Activity() {
     }
     private fun effectiveSettings():DockSettings {
         val s=DockSettings.read(prefs).forDate(ZonedDateTime.now())
-        return if(HealthMonitor.safeMode(this))s.copy(weather=false,agenda=false,camera=false,fx=false,radar=false,rest=false,sleep=false,wake=false,forceLock=false,animations=false,alternate=false,rotate=false,world=false,notes=false,network=false,wifi=false,rss=false,football=false,tasks=false,week=false,saver=false) else s
+        return if(HealthMonitor.safeMode(this))s.copy(weather=false,agenda=false,camera=false,fx=false,radar=false,rest=false,sleep=false,wake=false,forceLock=false,animations=false,alternate=false,rotate=false,world=false,notes=false,network=false,wifi=false,rss=false,football=false,tasks=false,week=false,saver=false,hydration=false,adaptiveBrightness=false) else s
     }
     override fun onResume() {
         super.onResume()
@@ -160,6 +173,8 @@ class MainActivity : Activity() {
         controller.start()
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler{_,e->HealthMonitor.record(this,"Interface",e)})
         uiScope = s
+        configureLight();refreshWater()
+        s.launch{while(isActive){runCatching{val next=withContext(Dispatchers.IO){energyStore.sample(settings.thermalProtection)};applyEnergy(next);refreshWater();checkWaterReminder()}.onFailure{HealthMonitor.record(this@MainActivity,"Energia e hidratação",it)};delay(15_000L)}}
         lastInput=android.os.SystemClock.elapsedRealtime();dayKey=LocalDate.now().toString();previewCacheAt=0L
         ensureLocalServer()
         s.launch{while(isActive){delay(5_000L);runCatching{ensureLocalServer();refreshTasks();notesStore.deliverDue();syncReminder();checkMorningBrief();updateSaver();val today=LocalDate.now().toString();if(today!=dayKey){dayKey=today;applySettings()}}.onFailure{HealthMonitor.record(this@MainActivity,"Rotina",it)}}}
@@ -180,6 +195,7 @@ class MainActivity : Activity() {
         restartForecast();restartRotation()
     }
     override fun onPause() {
+        sensors?.unregisterListener(lightListener);lux=null;brightnessSmoothed=null
         dismissBrief();dismissReminder();hideSaver(); radarDialog?.dismiss(); radarDialog=null
         uiScope?.cancel(); uiScope = null;
         stopMini();closeMosaic();camera.stopSession(); forecastJob = null;rotationJob=null
@@ -213,8 +229,12 @@ class MainActivity : Activity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if(working && prefs.contains("last_auto_lock")) prefs.edit().remove("last_auto_lock").apply()
         }
-        val value = if(saverView!=null) .08f else if(sleeping) -1f else (if(working) settings.dayBrightness else settings.nightBrightness)/100f
-        if (value != lastBrightness || window.attributes.screenBrightness!=value) { lastBrightness = value; window.attributes = window.attributes.apply { screenBrightness = value } }
+        val scheduled=(if(working)settings.dayBrightness else settings.nightBrightness)/100f
+        val target=if(settings.adaptiveBrightness && lux!=null)com.deskdock.app.util.EnergyLogic.brightness(lux!!,settings.brightnessMin,maxOf(settings.brightnessMin,settings.brightnessMax)).coerceAtMost(scheduled) else scheduled
+        val smooth=if(settings.adaptiveBrightness && lux!=null) (brightnessSmoothed?.let{it*.75f+target*.25f} ?: target) else target
+        brightnessSmoothed=smooth
+        val value=if(saverView!=null) .08f else if(sleeping) -1f else minOf(smooth,com.deskdock.app.util.EnergyLogic.cap(power.stage))
+        if (kotlin.math.abs(value-lastBrightness)>=.01f || (value<0)!=(lastBrightness<0)) { lastBrightness = value; window.attributes = window.attributes.apply { screenBrightness = value } }
     }
     private fun restartForecast() {
         forecastJob?.cancel(); dashboard.toggleForecast(false)
@@ -227,6 +247,8 @@ class MainActivity : Activity() {
     }
     private fun applySettings() {
         settings = effectiveSettings()
+        if(!settings.thermalProtection){com.deskdock.app.data.ThermalGate.stage=0;power=power.copy(stage=0);dashboard.updateEnergy(power)}
+        configureLight();refreshWater()
         dashboard.render(controller.state.value,settings,true);syncMini()
         if(!settings.shift) dashboard.shiftForBurnInProtection(false)
         brightness(System.currentTimeMillis()); restartForecast();restartRotation(); DockAutomation.scheduleWake(this)
@@ -240,7 +262,7 @@ class MainActivity : Activity() {
     }
     private fun syncMini(){
         val host=dashboard.cameraPreviewHost
-        if(uiScope==null || saverView!=null || alertOverlay!=null || morningOverlay!=null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
+        if(uiScope==null || power.stage>=1 || saverView!=null || alertOverlay!=null || morningOverlay!=null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
             if(mini!=null)stopMini();return
         }
         val now=android.os.SystemClock.elapsedRealtime()
@@ -263,6 +285,7 @@ class MainActivity : Activity() {
         player.post{if(mini===player && host.visibility==View.VISIBLE)player.open(address,settings.cameraSeconds,test=true)}
     }
     private fun openFull(config:CameraConfig){
+        if(!videoAllowed())return
         closeMosaic();stopMini()
         camera.open(config.url,settings.cameraSeconds,onClosed={if(uiScope!=null)dashboard.post{syncMini()}})
     }
@@ -271,6 +294,7 @@ class MainActivity : Activity() {
         mosaic=null;mosaicPlayers.forEach{it.dispose()};mosaicPlayers.clear();root.removeView(old)
     }
     private fun showMosaic(configs:List<CameraConfig>){
+        if(!videoAllowed())return
         if(configs.size<2)return
         camera.stopSession();stopMini();closeMosaic()
         val view=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.BLACK);elevation=25f}
@@ -291,6 +315,7 @@ class MainActivity : Activity() {
         }
     }
     private fun openCamera() {
+        if(!videoAllowed())return
         val cameras=loadCameras() ?: return
         if(cameras.isEmpty()){editCamera(null);return}
         if(cameras.size==1){openFull(cameras[0]);return}
@@ -401,6 +426,7 @@ class MainActivity : Activity() {
             .setNegativeButton("Fechar",null).show()
     }
     private fun showRadar() {
+        if(!videoAllowed())return
         val scope=uiScope ?: return
         radarDialog?.dismiss()
         stopMini()
@@ -497,10 +523,10 @@ class MainActivity : Activity() {
         }.setNegativeButton("Fechar",null).show()
     }
     private fun settingsMenu() {
-        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Organizar painéis (prévia)","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede")
+        val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Organizar painéis (prévia)","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede","Hidratação","Energia e bateria")
         AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
             .setItems(categories) { _, which -> when(which) {
-                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("Notícias RSS","module_rss",ProductivityLogic.DEFAULT_INFO);check("Futebol","module_football",ProductivityLogic.DEFAULT_INFO);check("Tarefas","module_tasks",true);check("Agenda semanal","module_week",true) }
+                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("Notícias RSS","module_rss",ProductivityLogic.DEFAULT_INFO);check("Futebol","module_football",ProductivityLogic.DEFAULT_INFO);check("Tarefas","module_tasks",true);check("Agenda semanal","module_week",true);check("Hidratação","module_hydration",true) }
                 1 -> form(categories[1]) {
                     check("Modo noturno automático","night_mode",true)
                     check("Descanso fora do expediente","rest_mode",false)
@@ -551,10 +577,12 @@ class MainActivity : Activity() {
                 11 -> healthMenu()
                 12 -> productivityMenu()
                 13 -> infoMenu()
+                14 -> waterMenu()
+                15 -> energyMenu()
             } }.setNegativeButton("Fechar",null).show()
     }
     private fun availablePages():List<Int>{
-        val active=buildSet{add(DockModule.CLOCK);if(settings.world)add(DockModule.WORLD);if(settings.notes)add(DockModule.NOTES);if(settings.timer)add(DockModule.TIMER);if(settings.workProgress)add(DockModule.WORK);if(settings.tasks)add(DockModule.TASKS);if(settings.week)add(DockModule.WEEK);if(settings.network || settings.wifi)add(DockModule.NETWORK);if(settings.rss)add(DockModule.RSS);if(settings.football)add(DockModule.FOOTBALL)}
+        val active=buildSet{add(DockModule.CLOCK);if(settings.world)add(DockModule.WORLD);if(settings.notes)add(DockModule.NOTES);if(settings.timer)add(DockModule.TIMER);if(settings.workProgress)add(DockModule.WORK);if(settings.tasks)add(DockModule.TASKS);if(settings.week)add(DockModule.WEEK);if(settings.hydration)add(DockModule.HYDRATION);if(settings.network || settings.wifi)add(DockModule.NETWORK);if(settings.rss)add(DockModule.RSS);if(settings.football)add(DockModule.FOOTBALL)}
         return ProductivityLogic.pages(active,settings.hiddenPages)
     }
     private fun pageMenu(){
@@ -732,7 +760,7 @@ class MainActivity : Activity() {
             if(localServer?.isActive()==true && boundIp==ip.hostAddress)return
             closeLocalConfig()
             lateinit var server:LocalConfigServer
-            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}},notesStore,{runOnUiThread{refreshProductivity();syncReminder()}}){json,complete->
+            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}},notesStore,{runOnUiThread{refreshProductivity();syncReminder()}},energyStore,waterStore,{runOnUiThread{refreshWater()}}){json,complete->
                 if(!localPending.compareAndSet(false,true))false
                 else {
                     runOnUiThread{
@@ -1032,7 +1060,7 @@ class MainActivity : Activity() {
         fun enabled(m:DockModule)=when(m){
             DockModule.CLOCK->true;DockModule.WEATHER,DockModule.FORECAST->saved.weather;DockModule.AGENDA->saved.agenda
             DockModule.FX->saved.fx;DockModule.TIMER->saved.timer;DockModule.WORLD->saved.world;DockModule.NOTES->saved.notes
-            DockModule.WORK->saved.workProgress;DockModule.NETWORK->saved.network||saved.wifi;DockModule.RSS->saved.rss;DockModule.FOOTBALL->saved.football;DockModule.TASKS->saved.tasks;DockModule.WEEK->saved.week
+            DockModule.WORK->saved.workProgress;DockModule.NETWORK->saved.network||saved.wifi;DockModule.RSS->saved.rss;DockModule.FOOTBALL->saved.football;DockModule.TASKS->saved.tasks;DockModule.WEEK->saved.week;DockModule.HYDRATION->saved.hydration
         }
         fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
         fun draw(){
@@ -1128,6 +1156,71 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Salvar") { _,_ ->
             val edit = prefs.edit(); builder.writers.forEach { it(edit) }; edit.apply(); applySettings()
         }.setNegativeButton("Cancelar",null).show()
+    }
+    private fun configureLight(){
+        sensors?.unregisterListener(lightListener);lux=null;brightnessSmoothed=null
+        if(settings.adaptiveBrightness && uiScope!=null)sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)?.let{sensors?.registerListener(lightListener,it,android.hardware.SensorManager.SENSOR_DELAY_NORMAL)}
+    }
+    private fun refreshWater(){dashboard.updateWater(waterStore.status(settings.waterGoal))}
+    private fun addWater(ml:Int){runCatching{waterStore.add(ml,settings.waterGoal);refreshWater()}.onFailure{Toast.makeText(this,"Não foi possível registrar",Toast.LENGTH_SHORT).show()}}
+    private fun waterMenu(){
+        val w=waterStore.status(settings.waterGoal)
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8)}
+        content.addView(TextView(this).apply{text="Hoje: "+w.today+" / "+w.goal+" ml\n\nÚltimos sete dias\n"+w.days.joinToString("\n"){it.first+" · "+it.second+" ml"};textSize=17f})
+        val volume=EditText(this).apply{hint="Volume personalizado (ml)";inputType=InputType.TYPE_CLASS_NUMBER}
+        content.addView(volume)
+        val dialog=AlertDialog.Builder(this).setTitle("Hidratação").setView(ScrollView(this).apply{addView(content)}).setPositiveButton("Registrar",null).setNeutralButton("Configurar"){_,_->form("Hidratação"){check("Mostrar no painel de produtividade","module_hydration",true);number("Meta pessoal (ml)","water_goal",2000,250,6000);check("Lembretes durante expediente","water_reminders",false);number("Intervalo (min)","water_interval",60,15,240)}}.setNegativeButton("Fechar",null).create()
+        val row=LinearLayout(this)
+        listOf(200,300,500).forEach{ml->row.addView(Button(this).apply{text="+$ml";setOnClickListener{addWater(ml);dialog.dismiss();waterMenu()}},LinearLayout.LayoutParams(0,-2,1f))};content.addView(row)
+        content.addView(Button(this).apply{text="Zerar registro de hoje";setOnClickListener{AlertDialog.Builder(this@MainActivity).setMessage("Zerar apenas o total de hoje?").setPositiveButton("Zerar"){_,_->waterStore.reset(settings.waterGoal);refreshWater();dialog.dismiss()}.setNegativeButton("Cancelar",null).show()}})
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{val ml=volume.text.toString().toIntOrNull();if(ml==null || ml !in 1..2000){volume.error="Informe 1 a 2000 ml"}else{addWater(ml);dialog.dismiss();waterMenu()}}};dialog.show()
+    }
+    private fun checkWaterReminder(){
+        val now=System.currentTimeMillis()
+        if(!settings.hydration || !settings.waterReminders || !settings.working(ZonedDateTime.now())){waterWorkSince=0;return}
+        if(waterWorkSince==0L)waterWorkSince=now
+        val w=waterStore.status(settings.waterGoal);if(w.today>=w.goal)return
+        val state=controller.state.value
+        if(alertOverlay!=null || morningOverlay!=null || ProductivityLogic.meetingPriority(state.events,now,state.calendar.error==null && state.agendaDate==LocalDate.now().toString()))return
+        if(now-maxOf(waterWorkSince,w.lastAt,waterReminderAt)>=settings.waterInterval*60_000L){waterReminderAt=now;DockAutomation.notify(this,63,"Hidratação","Registre sua próxima pausa para beber água. "+w.today+" / "+w.goal+" ml.")}
+    }
+    private fun videoAllowed():Boolean{
+        if(power.stage<2)return true
+        Toast.makeText(this,"Vídeo pausado pela proteção térmica. Aguarde a temperatura baixar.",Toast.LENGTH_LONG).show();return false
+    }
+    private fun applyEnergy(next:com.deskdock.app.data.EnergyStatus){
+        val old=power;power=next;dashboard.updateEnergy(next)
+        if(old.sample?.plugged!=null && next.sample?.plugged!=null && old.sample.plugged!=next.sample.plugged && next.sample.at-old.sample.at in 1..90_000L){
+            DockAutomation.notify(this,64,if(next.sample.plugged==true)"Alimentação restabelecida" else "Alimentação desconectada",if(next.sample.plugged==true)"O aparelho voltou a receber energia." else "O DeskDock está funcionando pela bateria.")
+        }
+        if(old.stage!=next.stage){
+            if(next.stage>=1)stopMini()
+            if(next.stage>=2){if(camera.isOpen())camera.stopSession();closeMosaic();radarDialog?.dismiss();radarDialog=null}
+            if(next.stage>old.stage && next.stage>=2)DockAutomation.notify(this,65,"Proteção térmica · nível "+next.stage,"Bateria a "+next.sample?.temperature+" °C. Vídeo e consultas não essenciais pausados; verifique ventilação e carregador.")
+            if(next.stage<2 && old.stage>=2){controller.refreshAll();information.refreshAll()}
+            if(next.stage==0)syncMini()
+        }
+        brightness(System.currentTimeMillis())
+    }
+    private fun energyMenu(){
+        val s=power.sample
+        val message=buildString{
+            append("Bateria: "+(s?.percent?.let{"$it%"} ?: "—")+"\nTemperatura: "+(s?.temperature?.let{"$it °C"} ?: "—")+"\nAlimentação: "+when(s?.plugged){true->"Conectada";false->"Desconectada";null->"Desconhecida"})
+            append("\nCorrente: "+(s?.currentMa?.let{"$it mA"} ?: "Não informada")+"\nTensão: "+(s?.voltageMv?.let{"$it mV"} ?: "Não informada"))
+            append("\nProteção: nível "+power.stage+"\nAutonomia: "+(power.minutes?.let{"aprox. "+(it/60)+"h "+(it%60)+"min"} ?: if(s?.plugged==true)"Conectado à energia" else "Aguardando dados de descarga"))
+            append("\nSensor de luz: "+(if(sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)==null)"Indisponível" else lux?.let{String.format("%.0f lux",it)} ?: "Disponível"))
+            append("\n\nA proteção reduz consumo; não interrompe fisicamente o carregamento.")
+        }
+        AlertDialog.Builder(this).setTitle("Energia e bateria").setMessage(message).setPositiveButton("Configurar"){_,_->form("Energia"){check("Proteção térmica automática","thermal_protection",true);check("Brilho adaptativo (sensor de luz)","adaptive_brightness",false);number("Brilho mínimo (%)","brightness_min",10,1,100);number("Brilho máximo (%)","brightness_max",65,1,100)}}.setNeutralButton("Histórico"){_,_->energyHistory()}.setNegativeButton("Fechar",null).show()
+    }
+    private fun energyHistory(){
+        uiScope?.launch{
+            val (history,events)=withContext(Dispatchers.IO){energyStore.history(100) to energyStore.events()}
+            val fmt=DateTimeFormatter.ofPattern("dd/MM HH:mm")
+            fun stamp(at:Long)=Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(fmt)
+            val message="Interrupções observadas\n"+events.take(20).joinToString("\n"){stamp(it.at)+" · "+if(it.plugged)"Energia restabelecida" else "Alimentação desconectada"}+"\n\nÚltimas amostras\n"+history.joinToString("\n"){stamp(it.at)+" · "+(it.percent ?: "—")+"% · "+(it.temperature ?: "—")+" °C"}
+            AlertDialog.Builder(this@MainActivity).setTitle("Histórico de energia").setMessage(message).setPositiveButton("Fechar",null).show()
+        }
     }
     private fun diagnostics() {
         val s = controller.state.value

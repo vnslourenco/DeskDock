@@ -61,9 +61,9 @@ class DashboardController(private val context: Context) {
         observe()
         if(mutable.value.exchange==null) restoreQuote()
         s.launch { while(isActive) {
-            if(!HealthMonitor.safeMode(context) && DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).fx) {
+            if(!HealthMonitor.safeMode(context) && ThermalGate.stage<2 && DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).fx) {
                 val status=mutable.value.exchangeStatus
-                if(status.updated==null || status.error!=null || System.currentTimeMillis()-status.updated>=5*60_000L) refreshExchange()
+                if(status.updated==null || status.error!=null || System.currentTimeMillis()-status.updated>= (if(ThermalGate.stage==1)15 else 5)*60_000L) refreshExchange()
             }
             delay(60_000L)
         } }
@@ -73,10 +73,10 @@ class DashboardController(private val context: Context) {
                 delay(60_000L - System.currentTimeMillis() % 60_000L)
             }
         }
-        s.launch { while (isActive) { if(!HealthMonitor.safeMode(context) && (DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).let{it.agenda||it.week})) refreshCalendar(); refreshBattery(); delay(60_000L) } }
+        s.launch { while (isActive) { if(!HealthMonitor.safeMode(context) && (DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).let{it.agenda||it.week})) refreshCalendar(); refreshBattery(); delay(if(ThermalGate.stage>=1)120_000L else 60_000L) } }
         s.launch { while (isActive) {
             val status = mutable.value.weatherStatus
-            if (!HealthMonitor.safeMode(context) && DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).weather && (status.error != null || status.updated == null || System.currentTimeMillis() - status.updated > 30 * 60_000L)) refreshWeather()
+            if (!HealthMonitor.safeMode(context) && DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).weather && (status.error != null || status.updated == null || System.currentTimeMillis() - status.updated > (if(ThermalGate.stage==1)60 else 30) * 60_000L)) refreshWeather()
             delay(60_000L)
         } }
     }
@@ -115,7 +115,7 @@ class DashboardController(private val context: Context) {
         }
     }
     fun refreshWeather() {
-        if(HealthMonitor.safeMode(context) || !DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).weather)return
+        if(HealthMonitor.safeMode(context) || ThermalGate.stage>=2 || !DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).weather)return
         val s = scope ?: return
         if (weatherJob?.isActive == true) return
         weatherJob = s.launch {
@@ -134,7 +134,7 @@ class DashboardController(private val context: Context) {
         }
     }
     fun refreshExchange() {
-        if(HealthMonitor.safeMode(context))return
+        if(HealthMonitor.safeMode(context) || ThermalGate.stage>=2)return
         val s=scope ?: return
         if(exchangeJob?.isActive==true) return
         exchangeJob=s.launch {
@@ -154,7 +154,7 @@ class DashboardController(private val context: Context) {
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val percent = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null
-        val plugged = when (i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
+        val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1).takeIf{it>=0}?.let{it!=0} ?: when (i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
             BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> true
             BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
             else -> null

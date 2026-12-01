@@ -18,7 +18,7 @@ class InformationController(private val c:Context){
         if(scope!=null)return
         val s=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate+CoroutineExceptionHandler{_,e->HealthMonitor.record(c,"Informações",e)})
         scope=s
-        s.launch{while(isActive){refreshNetwork();delay(30_000L)}}
+        s.launch{while(isActive){refreshNetwork();delay(if(ThermalGate.stage>=1)120_000L else 30_000L)}}
         s.launch{while(isActive){refreshNews();delay(60_000L)}}
         s.launch{while(isActive){refreshFootball();delay(60_000L)}}
     }
@@ -27,7 +27,7 @@ class InformationController(private val c:Context){
     fun refreshNetwork(){
         val s=scope ?: return
         val p=DockSettings.read(prefs).forDate(java.time.ZonedDateTime.now())
-        if(!permitted() || (2 in p.hiddenPages || (!p.network && !p.wifi)) || net?.isActive==true)return
+        if(!permitted() || ThermalGate.stage>=2 || (2 in p.hiddenPages || (!p.network && !p.wifi)) || net?.isActive==true)return
         net=s.launch{
             try{val sample=withContext(Dispatchers.IO){repo.sample(p.network,p.wifi).let{repo.history(it,p.network)}};mutable.update{it.copy(network=sample)}}
             catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(c,"Rede",e)}
@@ -36,9 +36,9 @@ class InformationController(private val c:Context){
     fun refreshNews(force:Boolean=false){
         val s=scope ?: return
         val settings=DockSettings.read(prefs).forDate(java.time.ZonedDateTime.now())
-        if(!permitted() || 3 in settings.hiddenPages || !settings.rss || rss?.isActive==true)return
+        if(!permitted() || ThermalGate.stage>=2 || 3 in settings.hiddenPages || !settings.rss || rss?.isActive==true)return
         val now=System.currentTimeMillis()
-        if(!force && now-lastNewsAttempt<30*60_000L)return
+        if(!force && now-lastNewsAttempt<(if(ThermalGate.stage==1)60 else 30)*60_000L)return
         lastNewsAttempt=now
         val urls=prefs.getString("rss_urls",ProductivityLogic.DEFAULT_RSS).orEmpty().lines().map{it.trim()}.filter{it.isNotBlank()}
         if(urls.isEmpty()){mutable.update{it.copy(news=emptyList(),newsAt=null,newsError="Cadastre fontes RSS")};return}
@@ -53,11 +53,11 @@ class InformationController(private val c:Context){
     fun refreshFootball(force:Boolean=false){
         val s=scope ?: return
         val settings=DockSettings.read(prefs).forDate(java.time.ZonedDateTime.now())
-        if(!permitted() || 3 in settings.hiddenPages || !settings.football || football?.isActive==true)return
+        if(!permitted() || ThermalGate.stage>=2 || 3 in settings.hiddenPages || !settings.football || football?.isActive==true)return
         val now=System.currentTimeMillis()
         val data=mutable.value.football
         val near=data?.live!=null || data?.next?.let{it.date-now in -3*3_600_000L..3_600_000L}==true
-        val interval=if(near)60_000L else 30*60_000L
+        val interval=if(ThermalGate.stage==1)60*60_000L else if(near)60_000L else 30*60_000L
         if(!force && now-lastFootballAttempt<interval)return
         lastFootballAttempt=now
         football=s.launch{

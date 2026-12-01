@@ -5,7 +5,7 @@ import com.deskdock.app.model.CalendarEvent
 object ProductivityLogic {
     val groups=listOf(
         setOf(DockModule.CLOCK,DockModule.WEATHER,DockModule.FORECAST,DockModule.AGENDA,DockModule.FX,DockModule.WORK),
-        setOf(DockModule.CLOCK,DockModule.WORLD,DockModule.NOTES,DockModule.TIMER,DockModule.WORK,DockModule.TASKS,DockModule.WEEK),
+        setOf(DockModule.CLOCK,DockModule.WORLD,DockModule.NOTES,DockModule.TIMER,DockModule.WORK,DockModule.TASKS,DockModule.WEEK,DockModule.HYDRATION),
         setOf(DockModule.CLOCK,DockModule.NETWORK),
         setOf(DockModule.CLOCK,DockModule.RSS,DockModule.FOOTBALL)
     )

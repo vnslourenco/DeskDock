@@ -46,6 +46,13 @@ class DockView(context: Context) : FrameLayout(context) {
     var onWeekRequested:(()->Unit)?=null
     var onTasksRequested:(()->Unit)?=null
     var onSkipRequested:((com.deskdock.app.model.CalendarEvent)->Unit)?=null
+    var onWaterAdd:((Int)->Unit)?=null
+    var onWaterHistory:(()->Unit)?=null
+    var onEnergyRequested:(()->Unit)?=null
+    private var water=com.deskdock.app.data.HydrationStatus()
+    fun updateWater(value:com.deskdock.app.data.HydrationStatus){if(water!=value){water=value;redraw()}}
+    private var energy=com.deskdock.app.data.EnergyStatus()
+    fun updateEnergy(value:com.deskdock.app.data.EnergyStatus){val previous=energy;energy=value;if(previous.stage!=value.stage || previous.sample?.plugged!=value.sample?.plugged || previous.minutes!=value.minutes)lastState?.let{s->lastSettings?.let{render(s,it,true)}}}
     private var tasks:List<com.deskdock.app.data.DockTask> = emptyList()
     fun updateTasks(value:List<com.deskdock.app.data.DockTask>){if(tasks!=value){tasks=value;redraw()}}
     private var info=InfoState()
@@ -109,6 +116,12 @@ class DockView(context: Context) : FrameLayout(context) {
     private fun weighted(parent: LinearLayout, child: View, weight: Float, margin: Int = 0) {
         parent.addView(child, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, weight).apply { marginEnd = dp(margin) })
     }
+    private fun hydrationPanel(parent:LinearLayout){
+        val c=card(parent);add(c,heading("HIDRATAÇÃO"));add(c,label(water.today.toString()+" / "+water.goal+" ml",24f,foreground,true),6)
+        val progress=ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply{max=water.goal;this.progress=water.today.coerceAtMost(water.goal);progressTintList=ColorStateList.valueOf(accent)};add(c,progress,6)
+        val actions=row();listOf(200,300,500).forEach{ml->weighted(actions,action("+$ml"){onWaterAdd?.invoke(ml)},1f,3)};add(c,actions,6)
+        add(c,action("Histórico / outro volume"){onWaterHistory?.invoke()},5)
+    }
     private fun heading(value: String) = label(value, 13f, accent, true).apply { letterSpacing = .10f }
     private fun card(parent: LinearLayout, tint: Int = panel): LinearLayout = column().apply {
         background = color(tint); setPadding(dp(12),dp(9),dp(12),dp(9)); add(parent,this,8)
@@ -167,7 +180,7 @@ class DockView(context: Context) : FrameLayout(context) {
         mode = newMode
         moduleScale = 1f
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
-        val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL);if(prefs.tasks)add(DockModule.TASKS);if(prefs.week)add(DockModule.WEEK) }
+        val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL);if(prefs.tasks)add(DockModule.TASKS);if(prefs.week)add(DockModule.WEEK);if(prefs.hydration)add(DockModule.HYDRATION) }
         val shown=if(prefs.weekendMode && ProductivityLogic.weekend(time))allEnabled.intersect(prefs.weekendModules+DockModule.CLOCK) else allEnabled
         val pages=ProductivityLogic.pages(shown,prefs.hiddenPages)
         val page=if(requestedPage !in pages)0 else requestedPage
@@ -191,15 +204,15 @@ class DockView(context: Context) : FrameLayout(context) {
             header.removeAllViews()
             val brand = column()
             add(brand, label("DESKDOCK",14f,accent,true).apply { letterSpacing = .16f })
-            val hot=prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold
+            val hot=energy.stage>=2 || (prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold)
             add(brand,label(if(hot) "Atenção: bateria quente" else ProductivityLogic.names[page]+if(working) "" else " · descanso",11f,if(hot) Color.rgb(245,151,122) else muted),3)
             brand.setOnClickListener{onPageRequested?.invoke()}
             weighted(header,brand,1f)
             if (prefs.battery) {
                 val b = s.battery
-                val status = when (b.charging) { true -> " · carregando"; false -> " · bateria"; null -> "" }
+                val status = when (energy.sample?.plugged ?: b.charging) { true -> " · energia"; false -> " · bateria"; null -> "" }
                 val value = (b.percent?.let { "$it%" } ?: "—") + status + (b.temperatureC?.let { " · " + String.format(locale,"%.1f°",it) } ?: "")
-                header.addView(label(value,13f,muted).apply { setPadding(dp(4),0,dp(10),0) })
+                header.addView(label(value+(if(energy.stage>0)" · proteção "+energy.stage else ""),13f,if(energy.stage>=2)Color.rgb(245,151,122) else muted).apply { setPadding(dp(4),0,dp(10),0);setOnClickListener{onEnergyRequested?.invoke()} })
             }
             if(prefs.morningBrief)header.addView(action("Resumo"){onBriefRequested?.invoke()},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
             if (prefs.camera) header.addView(action("Câmera") { onCameraRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
@@ -260,6 +273,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.FOOTBALL -> football(parent,s.now)
                 DockModule.TASKS -> taskPanel(parent)
                 DockModule.WEEK -> weekPanel(parent,current)
+                DockModule.HYDRATION -> hydrationPanel(parent)
             }
             moduleScale = 1f
         }
@@ -280,6 +294,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.FOOTBALL -> listOf(info.football,info.footballAt,info.footballError,info.news)
                 DockModule.TASKS -> listOf(tasks)
                 DockModule.WEEK -> listOf(current.weekEvents,current.calendar.error,current.calendar.updated,s.now/60_000)
+                DockModule.HYDRATION -> listOf(water)
             }
             return common+data
         }

@@ -10,6 +10,8 @@ object SettingsBackup {
     private fun b(key:String,label:String,default:Boolean=true)=SettingField(key,label,default)
     private fun n(key:String,label:String,default:Int,min:Int,max:Int)=SettingField(key,label,default,min,max)
     val groups:Map<String,List<SettingField>> = linkedMapOf(
+        "Hidratação" to listOf(b("module_hydration","Mostrar hidratação"),n("water_goal","Meta pessoal (ml)",2000,250,6000),b("water_reminders","Lembretes de hidratação",false),n("water_interval","Intervalo dos lembretes (min)",60,15,240)),
+        "Energia" to listOf(b("adaptive_brightness","Brilho adaptativo",false),n("brightness_min","Brilho mínimo (%)",10,1,100),n("brightness_max","Brilho máximo (%)",65,1,100),b("thermal_protection","Proteção térmica automática")),
         "Painéis" to listOf(b("panel_1","Produtividade"),b("panel_2","Rede"),b("panel_3","Notícias e futebol")),
         "Módulos" to listOf(b("module_weather","Clima"),b("module_agenda","Agenda"),b("module_battery","Bateria"),b("module_camera","Câmeras"),b("camera_mini","Miniatura ao vivo no painel principal",false),b("module_fx","Dólar"),b("module_timer","Temporizador"),b("module_radar","Radar"),b("show_holidays","Feriados")),
         "Aparência" to listOf(b("night_mode","Modo noturno"),b("rest_mode","Modo descanso",false),b("pixel_shift","Proteção contra retenção"),b("animations","Animações"),n("accent","Cor (0 azul aço, 1 azul vivo, 2 âmbar, 3 lavanda, 4 coral, 5 cinza)",0,0,5),n("surface_theme","Tema (0 grafite, 1 neutro, 2 meia-noite)",0,0,2),n("day_brightness","Brilho diurno (%)",65,5,100),n("night_brightness","Brilho noturno (%)",15,1,100)),
