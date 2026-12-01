@@ -42,6 +42,11 @@ class DockView(context: Context) : FrameLayout(context) {
     var onFootballRequested:(()->Unit)?=null
     var onPageRequested:(()->Unit)?=null
     var onPageSelected:((Int)->Unit)?=null
+    var onWeekRequested:(()->Unit)?=null
+    var onTasksRequested:(()->Unit)?=null
+    var onSkipRequested:((com.deskdock.app.model.CalendarEvent)->Unit)?=null
+    private var tasks:List<com.deskdock.app.data.DockTask> = emptyList()
+    fun updateTasks(value:List<com.deskdock.app.data.DockTask>){if(tasks!=value){tasks=value;redraw()}}
     private var info=InfoState()
     private var notes:List<QuickNote> = emptyList()
     private var zones:List<String> = emptyList()
@@ -161,7 +166,7 @@ class DockView(context: Context) : FrameLayout(context) {
         mode = newMode
         moduleScale = 1f
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
-        val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL) }
+        val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL);if(prefs.tasks)add(DockModule.TASKS);if(prefs.week)add(DockModule.WEEK) }
         val pages=ProductivityLogic.pages(allEnabled,prefs.hiddenPages)
         val page=if(requestedPage !in pages)0 else requestedPage
         val pageChanged=shownPage!=page
@@ -250,6 +255,8 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.NETWORK -> network(parent,prefs,s.now)
                 DockModule.RSS -> rss(parent,s.now)
                 DockModule.FOOTBALL -> football(parent,s.now)
+                DockModule.TASKS -> taskPanel(parent)
+                DockModule.WEEK -> weekPanel(parent,current)
             }
             moduleScale = 1f
         }
@@ -268,6 +275,8 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.NETWORK -> listOf(info.network,s.now/60_000)
                 DockModule.RSS -> listOf(info.news,info.newsAt,info.newsError)
                 DockModule.FOOTBALL -> listOf(info.football,info.footballAt,info.footballError,info.news)
+                DockModule.TASKS -> listOf(tasks)
+                DockModule.WEEK -> listOf(current.weekEvents,current.calendar.error,current.calendar.updated,s.now/60_000)
             }
             return common+data
         }
@@ -302,6 +311,23 @@ class DockView(context: Context) : FrameLayout(context) {
             body.animate().cancel(); body.alpha = .78f
             body.animate().alpha(1f).setDuration(220).start()
         } else if(!prefs.animations) { body.animate().cancel(); body.alpha = 1f }
+    }
+    private fun taskPanel(parent:LinearLayout){
+        val c=card(parent);add(c,heading("TAREFAS"))
+        val pending=com.deskdock.app.data.TaskStore.ordered(tasks).filter{!it.done}
+        add(c,label(pending.size.toString()+" pendentes · "+tasks.count{it.done}+" concluídas",13f,muted),5)
+        pending.take(5).forEach{t->add(c,label(t.title+(if(t.priority==2)" · Alta" else "")+(if(t.due.isNotBlank())" · "+t.due else ""),15f,foreground),5)}
+        add(c,action("Gerenciar tarefas"){onTasksRequested?.invoke()},6)
+    }
+    private fun weekPanel(parent:LinearLayout,s:DashboardState){
+        val c=card(parent);add(c,heading("AGENDA SEMANAL"))
+        val date=Instant.ofEpochMilli(s.now).atZone(zone).toLocalDate()
+        for(i in 0..6){
+            val d=date.plusDays(i.toLong());val start=d.atStartOfDay(zone).toInstant().toEpochMilli();val end=d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val count=s.weekEvents.count{DashboardLayout.overlaps(it.startMillis,it.endMillis,start,end)}
+            add(c,label(d.format(DateTimeFormatter.ofPattern("EEE dd/MM"))+" · "+count+" compromissos",13f,foreground),4)
+        }
+        add(c,action("Ver semana / ignoradas"){onWeekRequested?.invoke()},6)
     }
     private fun world(parent:LinearLayout,now:Long){
         val c=card(parent);add(c,heading("RELÓGIOS INTERNACIONAIS"))
@@ -521,6 +547,7 @@ class DockView(context: Context) : FrameLayout(context) {
             line.addView(marker,LinearLayout.LayoutParams(dp(3),dp(34)).apply { marginEnd = dp(9) })
             val title = label(e.title,16f,foreground,ongoing || e == next)
             weighted(line,title,1f)
+            if(!e.allDay && e.instanceKey.isNotBlank())line.addView(action("Ignorar"){onSkipRequested?.invoke(e)})
             add(parent,line)
             add(parent,View(context).apply { setBackgroundColor(panel); minimumHeight = dp(1) })
         }

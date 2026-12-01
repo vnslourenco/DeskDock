@@ -13,6 +13,12 @@ import com.deskdock.app.data.HealthMonitor
 import com.deskdock.app.data.InformationController
 import com.deskdock.app.data.InformationRepository
 import com.deskdock.app.data.NotesStore
+import com.deskdock.app.data.TaskStore
+import com.deskdock.app.data.DockTask
+import com.deskdock.app.data.LocalPassword
+import com.deskdock.app.data.MeetingSkips
+import com.deskdock.app.util.WeatherWarnings
+import com.deskdock.app.model.CalendarEvent
 import com.deskdock.app.data.QuickNote
 import com.deskdock.app.util.ProductivityLogic
 import com.deskdock.app.util.RadarViewport
@@ -79,6 +85,15 @@ class MainActivity : Activity() {
     private var rotationJob:Job?=null
     private lateinit var information:InformationController
     private val notesStore by lazy{NotesStore(applicationContext)}
+    private val taskStore by lazy{TaskStore(applicationContext)}
+    private val localPassword by lazy{LocalPassword(applicationContext)}
+    private val skips by lazy{MeetingSkips(applicationContext)}
+    private var lastInput=android.os.SystemClock.elapsedRealtime()
+    private var saverView:FrameLayout?=null
+    private var saverClock:TextView?=null
+    private var saverTick=0
+    private var boundIp:String?=null
+    private var dayKey=""
     private var pageIndex=0
     private val defaultZones=ProductivityLogic.DEFAULT_ZONES
     private var lastBrightness = -1f
@@ -109,7 +124,7 @@ class MainActivity : Activity() {
             onRadarRequested = { showRadar() }
             onTimerRequested = { timerMenu() }
             onHolidaysRequested = { holidayCalendar() }
-            onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false);syncMini()}
+            onWeekRequested={weeklyAgenda()};onTasksRequested={taskMenu()};onSkipRequested={event->confirmSkip(event)};onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false);syncMini()}
         }
         camera = CameraSession(this) { controller.camera(it) }
         camera.onNotice={Toast.makeText(this,it,Toast.LENGTH_SHORT).show()};camera.onSnapshot={saveSnapshot(it)}
@@ -127,8 +142,8 @@ class MainActivity : Activity() {
         if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
     }
     private fun effectiveSettings():DockSettings {
-        val s=DockSettings.read(prefs)
-        return if(HealthMonitor.safeMode(this))s.copy(weather=false,agenda=false,camera=false,fx=false,radar=false,rest=false,sleep=false,wake=false,forceLock=false,animations=false,alternate=false,rotate=false,world=false,notes=false,network=false,wifi=false,rss=false,football=false) else s
+        val s=DockSettings.read(prefs).forDate(ZonedDateTime.now())
+        return if(HealthMonitor.safeMode(this))s.copy(weather=false,agenda=false,camera=false,fx=false,radar=false,rest=false,sleep=false,wake=false,forceLock=false,animations=false,alternate=false,rotate=false,world=false,notes=false,network=false,wifi=false,rss=false,football=false,tasks=false,week=false,saver=false) else s
     }
     override fun onResume() {
         super.onResume()
@@ -137,6 +152,9 @@ class MainActivity : Activity() {
         controller.start()
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler{_,e->HealthMonitor.record(this,"Interface",e)})
         uiScope = s
+        lastInput=android.os.SystemClock.elapsedRealtime();dayKey=LocalDate.now().toString()
+        ensureLocalServer()
+        s.launch{while(isActive){delay(5_000L);runCatching{ensureLocalServer();refreshTasks();updateSaver();val today=LocalDate.now().toString();if(today!=dayKey){dayKey=today;applySettings()}}.onFailure{HealthMonitor.record(this@MainActivity,"Rotina",it)}}}
         information.start()
         s.launch{information.state.collect{value->dashboard.updateInformation(value)}}
         refreshProductivity()
@@ -154,7 +172,7 @@ class MainActivity : Activity() {
         restartForecast();restartRotation()
     }
     override fun onPause() {
-        closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
+        hideSaver();closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
         uiScope?.cancel(); uiScope = null;
         stopMini();closeMosaic();camera.stopSession(); forecastJob = null;rotationJob=null
         information.stop()
@@ -186,7 +204,7 @@ class MainActivity : Activity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if(working && prefs.contains("last_auto_lock")) prefs.edit().remove("last_auto_lock").apply()
         }
-        val value = if(sleeping) -1f else (if(working) settings.dayBrightness else settings.nightBrightness)/100f
+        val value = if(saverView!=null) .08f else if(sleeping) -1f else (if(working) settings.dayBrightness else settings.nightBrightness)/100f
         if (value != lastBrightness || window.attributes.screenBrightness!=value) { lastBrightness = value; window.attributes = window.attributes.apply { screenBrightness = value } }
     }
     private fun restartForecast() {
@@ -203,7 +221,7 @@ class MainActivity : Activity() {
         dashboard.render(controller.state.value,settings,true);syncMini()
         if(!settings.shift) dashboard.shiftForBurnInProtection(false)
         brightness(System.currentTimeMillis()); restartForecast();restartRotation(); DockAutomation.scheduleWake(this)
-        refreshProductivity();information.configChanged();controller.refreshAll()
+        refreshProductivity();refreshTasks();hideSaver();information.configChanged();controller.refreshAll();ensureLocalServer()
     }
     private fun loadCameras():List<CameraConfig>?=try{cameraStore.load()}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível acessar as câmeras. Dados preservados.",Toast.LENGTH_LONG).show();null}
     private fun saveCameras(list:List<CameraConfig>):Boolean=try{cameraStore.save(list);true}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível salvar as câmeras",Toast.LENGTH_LONG).show();false}
@@ -213,7 +231,7 @@ class MainActivity : Activity() {
     }
     private fun syncMini(){
         val host=dashboard.cameraPreviewHost
-        if(uiScope==null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
+        if(uiScope==null || saverView!=null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
             if(mini!=null)stopMini();return
         }
         val config=runCatching{cameraStore.load().firstOrNull()}.getOrNull()
@@ -436,6 +454,7 @@ class MainActivity : Activity() {
         } else if((temp!=null && temp<settings.thermalThreshold-2) || !settings.thermalAlert) prefs.edit().remove("thermal_notified").apply()
         val w=s.weather
         if(settings.rainAlert && w!=null && s.weatherStatus.error==null && s.now-w.updatedAtMillis<45*60_000L) {
+            WeatherWarnings.upcoming(w.hourly,s.now).forEach{warning->val key="warning_"+warning.kind;if(prefs.getLong(key,0)!=warning.at){prefs.edit().putLong(key,warning.at).apply();DockAutomation.notify(this,100+warning.kind.hashCode().and(0x7fff),"Previsão · "+warning.kind,"Possibilidade às "+warning.hour+" · Open-Meteo (não é alerta oficial).")}}
             val rain=ExtraLogic.heavyRain(w.hourly,s.now)
             val at=rain?.atMillis
             if(rain!=null && at!=null && prefs.getLong("last_rain_alert",0)!=at) {
@@ -464,7 +483,7 @@ class MainActivity : Activity() {
         val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Organizar painéis (prévia)","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede")
         AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
             .setItems(categories) { _, which -> when(which) {
-                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("Notícias RSS","module_rss",ProductivityLogic.DEFAULT_INFO);check("Futebol","module_football",ProductivityLogic.DEFAULT_INFO) }
+                0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("Notícias RSS","module_rss",ProductivityLogic.DEFAULT_INFO);check("Futebol","module_football",ProductivityLogic.DEFAULT_INFO);check("Tarefas","module_tasks",true);check("Agenda semanal","module_week",true) }
                 1 -> form(categories[1]) {
                     check("Modo noturno automático","night_mode",true)
                     check("Descanso fora do expediente","rest_mode",false)
@@ -518,7 +537,7 @@ class MainActivity : Activity() {
             } }.setNegativeButton("Fechar",null).show()
     }
     private fun availablePages():List<Int>{
-        val active=buildSet{add(DockModule.CLOCK);if(settings.world)add(DockModule.WORLD);if(settings.notes)add(DockModule.NOTES);if(settings.timer)add(DockModule.TIMER);if(settings.workProgress)add(DockModule.WORK);if(settings.network || settings.wifi)add(DockModule.NETWORK);if(settings.rss)add(DockModule.RSS);if(settings.football)add(DockModule.FOOTBALL)}
+        val active=buildSet{add(DockModule.CLOCK);if(settings.world)add(DockModule.WORLD);if(settings.notes)add(DockModule.NOTES);if(settings.timer)add(DockModule.TIMER);if(settings.workProgress)add(DockModule.WORK);if(settings.tasks)add(DockModule.TASKS);if(settings.week)add(DockModule.WEEK);if(settings.network || settings.wifi)add(DockModule.NETWORK);if(settings.rss)add(DockModule.RSS);if(settings.football)add(DockModule.FOOTBALL)}
         return ProductivityLogic.pages(active,settings.hiddenPages)
     }
     private fun pageMenu(){
@@ -534,7 +553,7 @@ class MainActivity : Activity() {
         rotationJob=uiScope?.launch{
             while(isActive){
                 delay(settings.rotateSeconds*1000L)
-                if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog?.isShowing==true || localServer!=null)continue
+                if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog?.isShowing==true || saverView!=null)continue
                 val state=controller.state.value
                 val now=System.currentTimeMillis()
                 val fresh=state.agendaDate==LocalDate.now().toString() && state.calendar.updated!=null && state.calendar.error==null
@@ -550,10 +569,14 @@ class MainActivity : Activity() {
         dashboard.updateProductivity(notesStore.load(),zones)
     }
     private fun productivityMenu(){
-        AlertDialog.Builder(this).setTitle("Dashboards e produtividade").setItems(arrayOf("Rotação automática","Relógios internacionais","Anotações e lembretes","Indicador de expediente","Habilitar painéis")){_,i->when(i){
+        AlertDialog.Builder(this).setTitle("Dashboards e produtividade").setItems(arrayOf("Rotação automática","Relógios internacionais","Anotações e lembretes","Indicador de expediente","Habilitar painéis","Agenda semanal / ignoradas","Quadro de tarefas","Modo fim de semana","Protetor de tela")){_,i->when(i){
             0 -> form("Rotação automática"){check("Alternar dashboards automaticamente","rotate_pages",false);number("Intervalo (segundos)","rotate_seconds",30,10,300)}
             1 -> worldSettings()
             2 -> notesMenu()
+            5 -> weeklyAgenda()
+            6 -> taskMenu()
+            7 -> form("Modo fim de semana"){check("Ativar no sábado e domingo","weekend_mode",false);DockModule.entries.filter{it!=DockModule.CLOCK}.forEach{check(it.title,"weekend_"+it.name,it in DockSettings().weekendModules)}}
+            8 -> form("Protetor de tela"){check("Ativar relógio em repouso","screen_saver",false);number("Inatividade (minutos)","saver_minutes",5,1,120)}
             4 -> form("Painéis visíveis"){check("Produtividade","panel_1",true);check("Rede","panel_2",true);check("Notícias e futebol","panel_3",true)}
             3 -> form("Indicador de expediente"){check("Mostrar progresso","module_work",true);number("Início (hora)","work_start",ProductivityLogic.DEFAULT_START,0,23);number("Fim (hora)","work_end",ProductivityLogic.DEFAULT_END,0,23)}
         }}.setNegativeButton("Fechar",null).show()
@@ -666,19 +689,21 @@ class MainActivity : Activity() {
             .setNegativeButton("Fechar",null).show()
     }
     private fun closeLocalConfig(){
-        localServer?.close();localServer=null;localPending.set(false)
+        localServer?.close();localServer=null;boundIp=null;localPending.set(false)
         approvalDialog?.dismiss();approvalDialog=null
         val d=localDialog;localDialog=null;d?.dismiss()
     }
-    private fun openLocalConfig(){
-        closeLocalConfig()
+    private fun ensureLocalServer(){
+        if(uiScope==null || !localPassword.configured() || HealthMonitor.safeMode(this)){if(localServer!=null)closeLocalConfig();return}
         try{
             val cm=getSystemService(ConnectivityManager::class.java) ?: error("Rede indisponível")
-            val net=cm.activeNetwork ?: error("Conecte-se ao Wi-Fi")
-            check(cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true){"Conecte o celular ao Wi-Fi"}
+            val net=cm.activeNetwork ?: error("Wi-Fi indisponível")
+            check(cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true)
             val ip=cm.getLinkProperties(net)?.linkAddresses?.map{it.address}?.firstOrNull{it is Inet4Address && it.isSiteLocalAddress} ?: error("Wi-Fi sem IPv4 local")
+            if(localServer?.isActive()==true && boundIp==ip.hostAddress)return
+            closeLocalConfig()
             lateinit var server:LocalConfigServer
-            server=LocalConfigServer(ip,prefs){json->
+            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}}){json->
                 if(!localPending.compareAndSet(false,true))false
                 else {
                     runOnUiThread{
@@ -701,14 +726,97 @@ class MainActivity : Activity() {
                     true
                 }
             }
-            localServer=server
-            val d=AlertDialog.Builder(this).setTitle("Configurar pelo computador")
-                .setMessage("Abra no navegador do PC:\n"+server.address+"\n\nCódigo:\n"+server.code+"\n\nSessão de 10 minutos, somente Wi-Fi local. HTTP sem criptografia: use apenas sua rede de confiança. Não são transmitidas credenciais nem controles privilegiados. Confirme cada alteração neste aparelho.")
-                .setPositiveButton("Encerrar",null).create()
-            // Keep the session while this dialog stays open; it closes on background or timeout.
-            d.setOnDismissListener{if(localServer===server)closeLocalConfig()};localDialog=d;d.show();d.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
-            uiScope?.launch{delay(10*60_000L);if(localServer===server)closeLocalConfig()}
-        }catch(e:Exception){HealthMonitor.record(this,"Configuração local",e);AlertDialog.Builder(this).setTitle("Configuração pelo computador").setMessage("Não foi possível abrir a sessão na porta fixa 8765. Verifique a rede Wi-Fi e encerre outras sessões. Se a porta estiver ocupada, o DeskDock não escolherá outra automaticamente.").setPositiveButton("Fechar",null).show()}
+            localServer=server;boundIp=ip.hostAddress
+        }catch(e:Exception){if(localServer!=null)closeLocalConfig()}
+    }
+    private fun openLocalConfig(){
+        ensureLocalServer()
+        val active=localPassword.configured()
+        val d=AlertDialog.Builder(this).setTitle("Acesso pelo computador")
+            .setMessage((localServer?.address ?: if(active)"Aguardando Wi-Fi" else "Cadastre uma senha para habilitar")+"\n\nAcesso automático enquanto o DeskDock estiver em primeiro plano. Tarefas sem confirmação no celular. Configurações gerais ainda exigem aprovação. HTTP não criptografado: use somente rede privada de confiança e uma senha exclusiva.")
+            .setPositiveButton(if(active)"Trocar senha" else "Cadastrar senha"){_,_->passwordDialog()}
+            .setNegativeButton("Fechar",null)
+        if(active)d.setNeutralButton("Desativar"){_,_->AlertDialog.Builder(this).setTitle("Desativar acesso pelo PC?").setPositiveButton("Desativar"){_,_->closeLocalConfig();localPassword.clear()}.setNegativeButton("Cancelar",null).show()}
+        d.show()
+    }
+    private fun passwordDialog(){
+        val first=EditText(this).apply{hint="Senha exclusiva (8 a 128 caracteres)";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD}
+        val second=EditText(this).apply{hint="Repita a senha";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD}
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(first);addView(second)}
+        val d=AlertDialog.Builder(this).setTitle("Senha de acesso local").setView(body).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val pass=first.text.toString()
+            if(pass.length !in 8..128 || pass!=second.text.toString()){first.error="Senha de 8 a 128 caracteres; confirme corretamente";return@setOnClickListener}
+            try{localPassword.set(pass);closeLocalConfig();ensureLocalServer();d.dismiss();openLocalConfig()}catch(e:Exception){first.error="Não foi possível salvar a senha"}
+        }};d.show()
+    }
+    private fun refreshTasks(){runCatching{dashboard.updateTasks(taskStore.load())}.onFailure{HealthMonitor.record(this,"Tarefas",it)}}
+    private fun taskMenu(){
+        val items=runCatching{TaskStore.ordered(taskStore.load())}.getOrDefault(emptyList())
+        val rows=listOf("Adicionar tarefa")+items.map{(if(it.done)"Concluída · " else "")+it.title+(if(it.due.isBlank())"" else " · "+it.due)}
+        AlertDialog.Builder(this).setTitle("Quadro de tarefas").setItems(rows.toTypedArray()){_,i->
+            if(i==0)editTask(null)else{
+                val t=items[i-1]
+                AlertDialog.Builder(this).setTitle(t.title).setItems(arrayOf(if(t.done)"Reabrir" else "Concluir","Editar","Excluir")){_,j->
+                    when(j){0->{taskStore.toggle(t.id);refreshTasks();taskMenu()};1->editTask(t);2->AlertDialog.Builder(this).setTitle("Excluir tarefa?").setPositiveButton("Excluir"){_,_->taskStore.delete(t.id);refreshTasks();taskMenu()}.setNegativeButton("Cancelar",null).show()}
+                }.setNegativeButton("Fechar",null).show()
+            }
+        }.setNegativeButton("Fechar",null).show()
+    }
+    private fun editTask(t:DockTask?){
+        val title=EditText(this).apply{hint="Tarefa";setText(t?.title.orEmpty())}
+        val priority=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("Baixa","Normal","Alta"));setSelection(t?.priority ?: 1)}
+        val due=EditText(this).apply{hint="Prazo opcional AAAA-MM-DD";setText(t?.due.orEmpty());setSingleLine()}
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(title);addView(priority);addView(due)}
+        val d=AlertDialog.Builder(this).setTitle("Tarefa").setView(body).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            try{taskStore.put(t?.id.orEmpty(),title.text.toString(),priority.selectedItemPosition,due.text.toString().trim());refreshTasks();d.dismiss();taskMenu()}catch(e:Exception){title.error="Confira título, prazo e limite de 200 tarefas"}
+        }};d.show()
+    }
+    private fun confirmSkip(event:CalendarEvent){
+        if(event.instanceKey.isBlank())return
+        AlertDialog.Builder(this).setTitle("Ignorar no DeskDock?").setMessage(event.title+"\nO calendário original não será alterado.")
+            .setPositiveButton("Ignorar"){_,_->skips.set(event.instanceKey,true);controller.refreshCalendar()}.setNegativeButton("Cancelar",null).show()
+    }
+    private fun weeklyAgenda(){
+        val state=controller.state.value
+        val zone=ZoneId.systemDefault();val today=LocalDate.now()
+        val events=state.weekEvents
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(20,12,20,12)}
+        if(state.calendar.error!=null)body.addView(TextView(this).apply{text=state.calendar.error})
+        for(i in 0..6){
+            val date=today.plusDays(i.toLong());val start=date.atStartOfDay(zone).toInstant().toEpochMilli();val end=date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            body.addView(TextView(this).apply{text=date.format(DateTimeFormatter.ofPattern("EEEE · dd/MM",java.util.Locale("pt","BR")));textSize=18f;setPadding(0,12,0,4)})
+            val day=events.filter{DashboardLayout.overlaps(it.startMillis,it.endMillis,start,end)}
+            if(day.isEmpty())body.addView(TextView(this).apply{text="Sem compromissos"})
+            day.forEach{event->body.addView(Button(this).apply{isAllCaps=false;text=(if(event.allDay)"Dia todo" else Instant.ofEpochMilli(event.startMillis).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm")))+" · "+event.title;setOnClickListener{confirmSkip(event)}})}
+        }
+        AlertDialog.Builder(this).setTitle("Agenda semanal · toque para ignorar").setView(ScrollView(this).apply{addView(body)}).setPositiveButton("Fechar",null).setNeutralButton("Ignoradas ("+state.ignoredEvents.size+")"){_,_->ignoredMeetings()}.show()
+    }
+    private fun ignoredMeetings(){
+        val events=controller.state.value.ignoredEvents
+        AlertDialog.Builder(this).setTitle("Reuniões ignoradas").setItems(events.map{it.title}.toTypedArray()){_,i->skips.set(events[i].instanceKey,false);controller.refreshCalendar()}.setNeutralButton("Restaurar todas"){_,_->skips.keys().forEach{skips.set(it,false)};controller.refreshCalendar()}.setNegativeButton("Fechar",null).show()
+    }
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
+        if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN){lastInput=android.os.SystemClock.elapsedRealtime();if(saverView!=null){hideSaver();return true}}
+        return super.dispatchTouchEvent(event)
+    }
+    private fun hideSaver(){saverView?.let{root.removeView(it)};saverView=null;saverClock=null;if(::settings.isInitialized && ::root.isInitialized)brightness(System.currentTimeMillis())}
+    private fun updateSaver(){
+        val state=controller.state.value;val now=System.currentTimeMillis()
+        val warning=settings.rainAlert && state.weather?.let{now-it.updatedAtMillis<45*60_000 && WeatherWarnings.upcoming(it.hourly,now).isNotEmpty()}==true
+        val meeting=settings.agenda && state.calendar.error==null && state.agendaDate==LocalDate.now().toString() && ProductivityLogic.meetingPriority(state.events,now,state.calendar.updated!=null)
+        val allowed=settings.saver && !camera.isOpen() && mosaic==null && radarDialog==null && hasWindowFocus() && !meeting && !warning && !settings.sleep
+        if(!allowed){if(saverView!=null)hideSaver();return}
+        if(android.os.SystemClock.elapsedRealtime()-lastInput<settings.saverMinutes*60_000L)return
+        if(saverView==null){
+            stopMini()
+            val v=FrameLayout(this).apply{setBackgroundColor(Color.BLACK);elevation=30f}
+            val clock=TextView(this).apply{textSize=56f;setTextColor(Color.rgb(174,190,211));gravity=Gravity.CENTER}
+            v.addView(clock,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));root.addView(v,FrameLayout.LayoutParams(-1,-1));saverView=v;saverClock=clock
+        }
+        saverClock?.apply{text=ZonedDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));val step=(now/60_000%9).toInt();translationX=(step%3-1)*30f;translationY=(step/3-1)*20f}
+        window.attributes=window.attributes.apply{screenBrightness=.08f}
     }
     private fun maintenanceMenu(){
         val options=arrayOf("Exportar layout e preferências (sem câmeras)","Restaurar layout e preferências","Verificar atualização")
@@ -812,7 +920,7 @@ class MainActivity : Activity() {
         fun enabled(m:DockModule)=when(m){
             DockModule.CLOCK->true;DockModule.WEATHER,DockModule.FORECAST->saved.weather;DockModule.AGENDA->saved.agenda
             DockModule.FX->saved.fx;DockModule.TIMER->saved.timer;DockModule.WORLD->saved.world;DockModule.NOTES->saved.notes
-            DockModule.WORK->saved.workProgress;DockModule.NETWORK->saved.network||saved.wifi;DockModule.RSS->saved.rss;DockModule.FOOTBALL->saved.football
+            DockModule.WORK->saved.workProgress;DockModule.NETWORK->saved.network||saved.wifi;DockModule.RSS->saved.rss;DockModule.FOOTBALL->saved.football;DockModule.TASKS->saved.tasks;DockModule.WEEK->saved.week
         }
         fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
         fun draw(){

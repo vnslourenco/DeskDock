@@ -26,7 +26,7 @@ class InformationController(private val c:Context){
     private fun permitted()=!HealthMonitor.safeMode(c)
     fun refreshNetwork(){
         val s=scope ?: return
-        val p=DockSettings.read(prefs)
+        val p=DockSettings.read(prefs).forDate(java.time.ZonedDateTime.now())
         if(!permitted() || (2 in p.hiddenPages || (!p.network && !p.wifi)) || net?.isActive==true)return
         net=s.launch{
             try{val sample=withContext(Dispatchers.IO){repo.sample(p.network,p.wifi).let{repo.history(it,p.network)}};mutable.update{it.copy(network=sample)}}
@@ -35,7 +35,7 @@ class InformationController(private val c:Context){
     }
     fun refreshNews(force:Boolean=false){
         val s=scope ?: return
-        val settings=DockSettings.read(prefs)
+        val settings=DockSettings.read(prefs).forDate(java.time.ZonedDateTime.now())
         if(!permitted() || 3 in settings.hiddenPages || !settings.rss || rss?.isActive==true)return
         val now=System.currentTimeMillis()
         if(!force && now-lastNewsAttempt<30*60_000L)return
@@ -52,7 +52,7 @@ class InformationController(private val c:Context){
     }
     fun refreshFootball(force:Boolean=false){
         val s=scope ?: return
-        val settings=DockSettings.read(prefs)
+        val settings=DockSettings.read(prefs).forDate(java.time.ZonedDateTime.now())
         if(!permitted() || 3 in settings.hiddenPages || !settings.football || football?.isActive==true)return
         val now=System.currentTimeMillis()
         val data=mutable.value.football

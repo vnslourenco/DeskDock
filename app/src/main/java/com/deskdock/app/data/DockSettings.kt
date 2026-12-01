@@ -20,6 +20,11 @@ data class DockSettings(
     val holidaysOff:Boolean=false, val weekendsOff:Boolean=ProductivityLogic.DEFAULT_WEEKENDS_OFF, val boot:Boolean=false, val sleep:Boolean=false, val wake:Boolean=false, val forceLock:Boolean=false,
     val rotate:Boolean=false,val rotateSeconds:Int=30,val world:Boolean=true,val notes:Boolean=true,val workProgress:Boolean=true,val network:Boolean=true,val wifi:Boolean=true,val rss:Boolean=ProductivityLogic.DEFAULT_INFO,val football:Boolean=ProductivityLogic.DEFAULT_INFO,val cameraMini:Boolean=false,val hiddenPages:Set<Int> = emptySet(),val filterNews:Boolean=true,val tasks:Boolean=true,val week:Boolean=true,val weekendMode:Boolean=false,val weekendModules:Set<DockModule> = setOf(DockModule.CLOCK,DockModule.WEATHER,DockModule.FORECAST,DockModule.WORLD,DockModule.RSS,DockModule.FOOTBALL),val saver:Boolean=false,val saverMinutes:Int=5
 ) {
+    fun forDate(now:ZonedDateTime):DockSettings {
+        if(!weekendMode || !ProductivityLogic.weekend(now))return this
+        fun has(m:DockModule)=m in weekendModules
+        return copy(weather=weather && has(DockModule.WEATHER),agenda=agenda && has(DockModule.AGENDA),fx=fx && has(DockModule.FX),timer=timer && has(DockModule.TIMER),world=world && has(DockModule.WORLD),notes=notes && has(DockModule.NOTES),workProgress=workProgress && has(DockModule.WORK),network=network && has(DockModule.NETWORK),wifi=wifi && has(DockModule.NETWORK),rss=rss && has(DockModule.RSS),football=football && has(DockModule.FOOTBALL),tasks=tasks && has(DockModule.TASKS),week=week && has(DockModule.WEEK),rest=false)
+    }
     fun working(now:ZonedDateTime)=WorkSchedule.working(now,start,end,weekendsOff,holidaysOff,spHolidays)
     companion object {
         fun read(p: SharedPreferences) = DockSettings(
