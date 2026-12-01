@@ -47,3 +47,6 @@ Restore the 3.7.4 camera editor: name, single RTSP URL, video test, save/delete.
 
 ## 3.8.2
 Optional dashboards hidden independently; main retained for access. No network polling when network panel hidden. Local radar initially centered on Pirituba, wider Greater São Paulo option, landscape map. News filter defaults on using normalized headline keywords (not infallible). Corinthians calendar via team ID 874 and league fallback; ge headlines remain available independently. Four-digit temporary PIN with five attempts per 10-minute session, separate random 128-bit form token and on-device approval. HTTP trusted LAN only. Camera registration unchanged.
+
+## 3.9
+Weekly agenda and local occurrence skips (read-only calendar); task board with browser CRUD, priority and due date; persistent foreground Wi-Fi server on port 8765 after password setup, PBKDF2 salted password, 12-hour cookie session, CSRF token and rate limit, HTTP trusted private LAN only. No cloud/Windows agent. General settings still require confirmation on phone. Weekend module allowlist and idle low-brightness clock. Radar plays sampled historical observations, not future forecasts. Additional forecast warnings use Open-Meteo hourly gusts, temperature and weather codes, not official INMET warnings. Camera implementation unchanged. Physical tests pending.

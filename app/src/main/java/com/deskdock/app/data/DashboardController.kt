@@ -73,7 +73,7 @@ class DashboardController(private val context: Context) {
                 delay(60_000L - System.currentTimeMillis() % 60_000L)
             }
         }
-        s.launch { while (isActive) { if(!HealthMonitor.safeMode(context) && DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).agenda) refreshCalendar(); refreshBattery(); delay(60_000L) } }
+        s.launch { while (isActive) { if(!HealthMonitor.safeMode(context) && (DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).let{it.agenda||it.week})) refreshCalendar(); refreshBattery(); delay(60_000L) } }
         s.launch { while (isActive) {
             val status = mutable.value.weatherStatus
             if (!HealthMonitor.safeMode(context) && DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).weather && (status.error != null || status.updated == null || System.currentTimeMillis() - status.updated > 30 * 60_000L)) refreshWeather()
@@ -91,9 +91,9 @@ class DashboardController(private val context: Context) {
             observing = runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer); true }.getOrDefault(false)
         }
     }
-    fun refreshAll() { observe(); refreshBattery(); if(HealthMonitor.safeMode(context))return; val p=DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()); if(p.agenda)refreshCalendar(); if(p.weather)refreshWeather(); if(p.fx)refreshExchange() }
+    fun refreshAll() { observe(); refreshBattery(); if(HealthMonitor.safeMode(context))return; val p=DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()); if(p.agenda||p.week)refreshCalendar(); if(p.weather)refreshWeather(); if(p.fx)refreshExchange() }
     fun refreshCalendar() {
-        if(HealthMonitor.safeMode(context) || !DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).agenda)return
+        if(HealthMonitor.safeMode(context) || !(DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).let{it.agenda||it.week}))return
         val s = scope ?: return
         if (calendarJob?.isActive == true) { calendarPending = true; return }
         calendarJob = s.launch {

@@ -402,28 +402,31 @@ class MainActivity : Activity() {
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
         body.addView(credit,LinearLayout.LayoutParams(-1,-2))
         dialog.setContentView(body)
-        var job:Job?=null;var bitmap:Bitmap?=null;var zoom=RadarViewport.LOCAL;var generation=0
+        var job:Job?=null;var animation:Job?=null;var frames:List<RadarRepository.Frame> = emptyList();var zoom=RadarViewport.LOCAL;var generation=0;var animated=false;var cursor=0
+        fun showFrame(){
+            val frame=frames.getOrNull(cursor) ?: return
+            image.setImageBitmap(frame.bitmap)
+            val stamp=Instant.ofEpochMilli(frame.time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+            caption.text=(if(zoom==RadarViewport.LOCAL)"Pirituba" else "Grande SP")+" · "+stamp+" · "+(cursor+1)+"/"+frames.size+" · observado"
+        }
+        fun play(){
+            animation?.cancel();animation=null
+            if(animated && frames.size>1)animation=scope.launch{while(isActive){showFrame();delay(if(cursor==frames.lastIndex)1200L else 650L);cursor=(cursor+1)%frames.size}}
+        }
         fun fetch(){
             if(image.width<=0 || image.height<=0)return
-            val request=++generation
-            job?.cancel();caption.text="Radar · carregando…"
-            val requestedZoom=zoom
-            val aspect=image.width.toDouble()/image.height
-            job=scope.launch {
-                var fresh:Bitmap?=null
-                try {
-                    val frame=withContext(Dispatchers.IO){
-                        val value=RadarRepository(applicationContext).latest(requestedZoom,aspect)
-                        fresh=value.bitmap
-                        value
-                    }
+            val request=++generation;val requestedZoom=zoom;val aspect=image.width.toDouble()/image.height
+            job?.cancel();animation?.cancel();caption.text="Radar · carregando…"
+            val wantsAnimation=animated
+            job=scope.launch{
+                var fresh:List<RadarRepository.Frame> = emptyList()
+                try{
+                    val loaded=withContext(Dispatchers.IO){val value=RadarRepository(applicationContext).frames(requestedZoom,aspect,wantsAnimation);fresh=value;value}
                     if(!dialog.isShowing || request!=generation)return@launch
-                    image.setImageBitmap(frame.bitmap);bitmap?.recycle();bitmap=frame.bitmap;fresh=null
-                    val stamp=Instant.ofEpochMilli(frame.time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-                    caption.text=(if(requestedZoom==RadarViewport.LOCAL)"Pirituba" else "Grande SP")+" · "+stamp+" · "+RadarViewport.view(requestedZoom,aspect).km.toInt()+" km"
-                }catch(e:CancellationException){throw e}
-                catch(e:Exception){if(request==generation){HealthMonitor.record(this@MainActivity,"Radar",e);caption.text=if(bitmap==null)"Radar indisponível" else "Falha ao atualizar · mapa anterior"}}
-                finally{fresh?.recycle()}
+                    image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=loaded;fresh=emptyList()
+                    cursor=if(animated)0 else frames.lastIndex;showFrame();play()
+                }catch(e:CancellationException){throw e}catch(e:Exception){if(request==generation){HealthMonitor.record(this@MainActivity,"Radar",e);caption.text=if(frames.isEmpty())"Radar indisponível" else "Falha ao atualizar · mapa anterior"}}
+                finally{fresh.forEach{it.bitmap.recycle()}}
             }
         }
         fun control(title:String,action:()->Unit){
@@ -431,9 +434,10 @@ class MainActivity : Activity() {
         }
         control("Pirituba"){zoom=RadarViewport.LOCAL;fetch()}
         control("Grande SP"){zoom=RadarViewport.REGION;fetch()}
+        control("Animar / pausar"){animated=!animated;if(animated && frames.size<=1)fetch() else play()}
         control("Atualizar"){fetch()}
         control("Fechar"){dialog.dismiss()}
-        dialog.setOnDismissListener{generation++;job?.cancel();image.setImageDrawable(null);bitmap?.recycle();bitmap=null;if(radarDialog===dialog)radarDialog=null;dashboard.post{syncMini()}}
+        dialog.setOnDismissListener{generation++;job?.cancel();animation?.cancel();image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=emptyList();if(radarDialog===dialog)radarDialog=null;dashboard.post{syncMini()}}
         radarDialog=dialog
         dialog.show()
         dialog.window?.apply{

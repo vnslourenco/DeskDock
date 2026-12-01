@@ -23,7 +23,7 @@ data class DockSettings(
     fun forDate(now:ZonedDateTime):DockSettings {
         if(!weekendMode || !ProductivityLogic.weekend(now))return this
         fun has(m:DockModule)=m in weekendModules
-        return copy(weather=weather && has(DockModule.WEATHER),agenda=agenda && has(DockModule.AGENDA),fx=fx && has(DockModule.FX),timer=timer && has(DockModule.TIMER),world=world && has(DockModule.WORLD),notes=notes && has(DockModule.NOTES),workProgress=workProgress && has(DockModule.WORK),network=network && has(DockModule.NETWORK),wifi=wifi && has(DockModule.NETWORK),rss=rss && has(DockModule.RSS),football=football && has(DockModule.FOOTBALL),tasks=tasks && has(DockModule.TASKS),week=week && has(DockModule.WEEK),rest=false)
+        return copy(weather=weather && (has(DockModule.WEATHER)||has(DockModule.FORECAST)),agenda=agenda && has(DockModule.AGENDA),fx=fx && has(DockModule.FX),timer=timer && has(DockModule.TIMER),world=world && has(DockModule.WORLD),notes=notes && has(DockModule.NOTES),workProgress=workProgress && has(DockModule.WORK),network=network && has(DockModule.NETWORK),wifi=wifi && has(DockModule.NETWORK),rss=rss && has(DockModule.RSS),football=football && has(DockModule.FOOTBALL),tasks=tasks && has(DockModule.TASKS),week=week && has(DockModule.WEEK),rest=false)
     }
     fun working(now:ZonedDateTime)=WorkSchedule.working(now,start,end,weekendsOff,holidaysOff,spHolidays)
     companion object {

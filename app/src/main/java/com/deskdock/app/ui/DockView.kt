@@ -167,7 +167,8 @@ class DockView(context: Context) : FrameLayout(context) {
         moduleScale = 1f
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
         val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL);if(prefs.tasks)add(DockModule.TASKS);if(prefs.week)add(DockModule.WEEK) }
-        val pages=ProductivityLogic.pages(allEnabled,prefs.hiddenPages)
+        val shown=if(prefs.weekendMode && ProductivityLogic.weekend(time))allEnabled.intersect(prefs.weekendModules+DockModule.CLOCK) else allEnabled
+        val pages=ProductivityLogic.pages(shown,prefs.hiddenPages)
         val page=if(requestedPage !in pages)0 else requestedPage
         val pageChanged=shownPage!=page
         shownPage=page
@@ -214,7 +215,7 @@ class DockView(context: Context) : FrameLayout(context) {
             }
             navigation.visibility=if(pages.size>1)VISIBLE else GONE
         }
-        val enabled=allEnabled.intersect(ProductivityLogic.groups[page])
+        val enabled=shown.intersect(ProductivityLogic.groups[page])
         val placement = DashboardLayout.place(prefs.order,prefs.rightModules,enabled)
         val signature = PlacementSignature(prefs.order,prefs.rightModules,enabled,newMode)
         val changed = layoutSignature != signature
