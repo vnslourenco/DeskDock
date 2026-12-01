@@ -100,10 +100,10 @@ class DashboardController(private val context: Context) {
             mutable.update { it.copy(calendar = it.calendar.copy(loading = true)) }
             try {
                 if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
-                    mutable.update { it.copy(events = emptyList(), tomorrowEvents = emptyList(), agendaDate = null, calendar = ServiceStatus(error = "Permita acesso ao calendário"), calendarSource = "") }
+                    mutable.update { it.copy(events = emptyList(), tomorrowEvents = emptyList(), weekEvents=emptyList(),ignoredEvents=emptyList(), agendaDate = null, calendar = ServiceStatus(error = "Permita acesso ao calendário"), calendarSource = "") }
                 } else {
                     val result = withContext(Dispatchers.IO) { calendarRepo.loadState() }
-                    mutable.update { it.copy(events = result.events, tomorrowEvents = result.tomorrow, agendaDate = result.date, calendar = ServiceStatus(System.currentTimeMillis()),
+                    mutable.update { it.copy(events = result.events, tomorrowEvents = result.tomorrow,weekEvents=result.week,ignoredEvents=result.ignored, agendaDate = result.date, calendar = ServiceStatus(System.currentTimeMillis()),
                         calendarSource = if (result.names.isEmpty()) "Nenhum calendário visível" else result.names.joinToString(" · ")) }
                 }
             } catch (e: CancellationException) { throw e }

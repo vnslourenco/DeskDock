@@ -5,7 +5,7 @@ import com.deskdock.app.model.CalendarEvent
 object ProductivityLogic {
     val groups=listOf(
         setOf(DockModule.CLOCK,DockModule.WEATHER,DockModule.FORECAST,DockModule.AGENDA,DockModule.FX,DockModule.WORK),
-        setOf(DockModule.CLOCK,DockModule.WORLD,DockModule.NOTES,DockModule.TIMER,DockModule.WORK),
+        setOf(DockModule.CLOCK,DockModule.WORLD,DockModule.NOTES,DockModule.TIMER,DockModule.WORK,DockModule.TASKS,DockModule.WEEK),
         setOf(DockModule.CLOCK,DockModule.NETWORK),
         setOf(DockModule.CLOCK,DockModule.RSS,DockModule.FOOTBALL)
     )
@@ -16,6 +16,7 @@ object ProductivityLogic {
     const val DEFAULT_WEEKENDS_OFF=true
     const val DEFAULT_RSS="https://g1.globo.com/rss/g1/sp/sao-paulo/\nhttps://g1.globo.com/rss/g1/mundo/\nhttps://pox.globo.com/rss/ge/"
     const val DEFAULT_INFO=true
+    fun weekend(now:ZonedDateTime)=now.dayOfWeek in listOf(DayOfWeek.SATURDAY,DayOfWeek.SUNDAY)
     fun city(id:String)=when(id){"America/Sao_Paulo"->"São Paulo";"Europe/Moscow"->"Moscou";else->id.substringAfterLast('/').replace('_',' ')}
     fun pages(enabled:Set<DockModule>,hidden:Set<Int> = emptySet()):List<Int> = groups.indices.filter{index-> index==0 || (index !in hidden && groups[index].any{it!=DockModule.CLOCK && it in enabled})}
     fun meetingPriority(events:List<CalendarEvent>,now:Long,fresh:Boolean):Boolean =

@@ -3,14 +3,14 @@ package com.deskdock.app.util
 import com.deskdock.app.model.CalendarEvent
 
 enum class DockModule(val title: String) {
-    CLOCK("Relógio"), WEATHER("Clima atual"), FORECAST("Previsão"), AGENDA("Agenda"), FX("Dólar"), TIMER("Temporizador"), WORLD("Relógios internacionais"), NOTES("Anotações"), WORK("Expediente"), NETWORK("Internet e Wi-Fi"), RSS("Notícias"), FOOTBALL("Futebol")
+    CLOCK("Relógio"), WEATHER("Clima atual"), FORECAST("Previsão"), AGENDA("Agenda"), FX("Dólar"), TIMER("Temporizador"), WORLD("Relógios internacionais"), NOTES("Anotações"), WORK("Expediente"), NETWORK("Internet e Wi-Fi"), RSS("Notícias"), FOOTBALL("Futebol"), TASKS("Tarefas"), WEEK("Agenda semanal")
 }
 enum class DashboardMode { NORMAL, UPCOMING, MEETING, TOMORROW }
 data class Placement(val left: List<DockModule>, val right: List<DockModule>)
 
 object DashboardLayout {
     val defaultOrder = DockModule.entries.toList()
-    val defaultRight = setOf(DockModule.AGENDA,DockModule.FX,DockModule.WORK,DockModule.NOTES,DockModule.TIMER,DockModule.FOOTBALL)
+    val defaultRight = setOf(DockModule.AGENDA,DockModule.FX,DockModule.WORK,DockModule.NOTES,DockModule.TIMER,DockModule.FOOTBALL,DockModule.TASKS,DockModule.WEEK)
     fun move(order:List<DockModule>,module:DockModule,visibleColumn:List<DockModule>,delta:Int):List<DockModule>{
         val at=visibleColumn.indexOf(module);if(at<0)return order
         val target=visibleColumn.getOrNull(at+delta) ?: return order
