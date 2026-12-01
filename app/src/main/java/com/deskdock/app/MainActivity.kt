@@ -94,6 +94,13 @@ class MainActivity : Activity() {
     private var saverTick=0
     private var boundIp:String?=null
     private var dayKey=""
+    private var alertOverlay:FrameLayout?=null
+    private var alertKey=""
+    private var morningOverlay:FrameLayout?=null
+    private var briefJob:Job?=null
+    private var gestureX=0f;private var gestureY=0f;private var gestureTracking=false
+    private var previewConfig:CameraConfig?=null;private var previewCacheAt=0L
+    private var previewRetryAt=0L
     private var pageIndex=0
     private val defaultZones=ProductivityLogic.DEFAULT_ZONES
     private var lastBrightness = -1f
@@ -124,7 +131,7 @@ class MainActivity : Activity() {
             onRadarRequested = { showRadar() }
             onTimerRequested = { timerMenu() }
             onHolidaysRequested = { holidayCalendar() }
-            onWeekRequested={weeklyAgenda()};onTasksRequested={taskMenu()};onSkipRequested={event->confirmSkip(event)};onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false);syncMini()}
+            onBriefRequested={showMorningBrief()};onWeekRequested={weeklyAgenda()};onTasksRequested={taskMenu()};onSkipRequested={event->confirmSkip(event)};onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false);syncMini()}
         }
         camera = CameraSession(this) { controller.camera(it) }
         camera.onNotice={Toast.makeText(this,it,Toast.LENGTH_SHORT).show()};camera.onSnapshot={saveSnapshot(it)}
@@ -152,15 +159,15 @@ class MainActivity : Activity() {
         controller.start()
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler{_,e->HealthMonitor.record(this,"Interface",e)})
         uiScope = s
-        lastInput=android.os.SystemClock.elapsedRealtime();dayKey=LocalDate.now().toString()
+        lastInput=android.os.SystemClock.elapsedRealtime();dayKey=LocalDate.now().toString();previewCacheAt=0L
         ensureLocalServer()
-        s.launch{while(isActive){delay(5_000L);runCatching{ensureLocalServer();refreshTasks();updateSaver();val today=LocalDate.now().toString();if(today!=dayKey){dayKey=today;applySettings()}}.onFailure{HealthMonitor.record(this@MainActivity,"Rotina",it)}}}
+        s.launch{while(isActive){delay(5_000L);runCatching{ensureLocalServer();refreshTasks();notesStore.deliverDue();syncReminder();checkMorningBrief();updateSaver();val today=LocalDate.now().toString();if(today!=dayKey){dayKey=today;applySettings()}}.onFailure{HealthMonitor.record(this@MainActivity,"Rotina",it)}}}
         information.start()
         s.launch{information.state.collect{value->dashboard.updateInformation(value)}}
         refreshProductivity()
         s.launch{while(isActive){runCatching{notesStore.deliverDue();refreshProductivity()}.onFailure{HealthMonitor.record(this@MainActivity,"Lembretes",it)};delay(30_000L)}}
         s.launch { controller.state.collect { state ->
-            runCatching{dashboard.render(state,settings);syncMini()}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
+            runCatching{dashboard.render(state,settings);syncMini();syncReminder();checkMorningBrief()}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
             runCatching{brightness(state.now)}.onFailure{HealthMonitor.record(this@MainActivity,"Energia",it)}
             runCatching{checkAlerts(state)}.onFailure{HealthMonitor.record(this@MainActivity,"Alertas",it)}
         } }
@@ -172,7 +179,7 @@ class MainActivity : Activity() {
         restartForecast();restartRotation()
     }
     override fun onPause() {
-        hideSaver();closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
+        dismissBrief();dismissReminder();hideSaver();closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
         uiScope?.cancel(); uiScope = null;
         stopMini();closeMosaic();camera.stopSession(); forecastJob = null;rotationJob=null
         information.stop()
@@ -184,7 +191,7 @@ class MainActivity : Activity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus) enterImmersive();if(::dashboard.isInitialized && ::camera.isInitialized)syncMini() }
     @Deprecated("Legacy back handling for Android 8 compatibility")
-    override fun onBackPressed() { if(camera.isOpen()) camera.stopSession() else if(mosaic!=null)closeMosaic() else super.onBackPressed() }
+    override fun onBackPressed() { if(alertOverlay!=null){notesStore.pending().firstOrNull()?.let{notesStore.acknowledge(it.id)};dismissReminder();syncReminder();syncMini()} else if(morningOverlay!=null){dismissBrief();syncMini()} else if(camera.isOpen()) camera.stopSession() else if(mosaic!=null)closeMosaic() else super.onBackPressed() }
     private fun brightness(now: Long) {
         val time=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
         val working=settings.working(time)
@@ -224,30 +231,34 @@ class MainActivity : Activity() {
         refreshProductivity();refreshTasks();hideSaver();information.configChanged();controller.refreshAll();ensureLocalServer()
     }
     private fun loadCameras():List<CameraConfig>?=try{cameraStore.load()}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível acessar as câmeras. Dados preservados.",Toast.LENGTH_LONG).show();null}
-    private fun saveCameras(list:List<CameraConfig>):Boolean=try{cameraStore.save(list);true}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível salvar as câmeras",Toast.LENGTH_LONG).show();false}
+    private fun saveCameras(list:List<CameraConfig>):Boolean=try{cameraStore.save(list);previewCacheAt=0L;true}catch(e:Exception){HealthMonitor.record(this,"Cofre de câmeras",e);Toast.makeText(this,"Não foi possível salvar as câmeras",Toast.LENGTH_LONG).show();false}
     private fun stopMini(){
-        val old=mini;mini=null;miniAddress=null
+        val old=mini;mini=null;miniAddress=null;previewRetryAt=0L
         old?.dispose();dashboard.cameraPreviewHost.removeAllViews()
     }
     private fun syncMini(){
         val host=dashboard.cameraPreviewHost
-        if(uiScope==null || saverView!=null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
+        if(uiScope==null || saverView!=null || alertOverlay!=null || morningOverlay!=null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
             if(mini!=null)stopMini();return
         }
-        val config=runCatching{cameraStore.load().firstOrNull()}.getOrNull()
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(previewCacheAt==0L || now-previewCacheAt>30_000L){previewConfig=runCatching{cameraStore.load().firstOrNull()}.getOrNull();previewCacheAt=now}
+        val config=previewConfig
         if(config==null){
             if(host.childCount==0)host.addView(TextView(this).apply{text="Cadastrar câmera";gravity=Gravity.CENTER;setTextColor(Color.WHITE);setOnClickListener{editCamera(null)}},FrameLayout.LayoutParams(-1,-1))
             return
         }
         val address=config.url
-        if(mini!=null && miniAddress==address)return
+        if(mini!=null && miniAddress==address && (previewRetryAt==0L || now<previewRetryAt))return
+        if(host.width<=0 || host.height<=0){host.post{if(host.width>0 && host.height>0)syncMini()};return}
         stopMini()
-        val player=CameraSession(this,true){_ -> }
+        previewRetryAt=0L
+        val player=CameraSession(this,true){error -> if(error==null)previewRetryAt=0L else previewRetryAt=android.os.SystemClock.elapsedRealtime()+120_000L }
         mini=player;miniAddress=address
         player.onExpand={openFull(config)}
         host.addView(player,FrameLayout.LayoutParams(-1,-1))
         host.addView(TextView(this).apply{text=config.name+" · ampliar";setTextColor(Color.WHITE);setBackgroundColor(Color.argb(180,15,20,30));setPadding(8,6,8,6);setOnClickListener{openFull(config)}},FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
-        player.open(address,settings.cameraSeconds,test=true)
+        player.post{if(mini===player && host.visibility==View.VISIBLE)player.open(address,settings.cameraSeconds,test=true)}
     }
     private fun openFull(config:CameraConfig){
         closeMosaic();stopMini()
@@ -556,8 +567,8 @@ class MainActivity : Activity() {
         if(!settings.rotate || pages.size<2)return
         rotationJob=uiScope?.launch{
             while(isActive){
-                delay(settings.rotateSeconds*1000L)
-                if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog?.isShowing==true || saverView!=null)continue
+                delay((settings.pageSeconds.getOrNull(pageIndex) ?: settings.rotateSeconds)*1000L)
+                if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog?.isShowing==true || saverView!=null || alertOverlay!=null || morningOverlay!=null)continue
                 val state=controller.state.value
                 val now=System.currentTimeMillis()
                 val fresh=state.agendaDate==LocalDate.now().toString() && state.calendar.updated!=null && state.calendar.error==null
@@ -573,13 +584,15 @@ class MainActivity : Activity() {
         dashboard.updateProductivity(notesStore.load(),zones)
     }
     private fun productivityMenu(){
-        AlertDialog.Builder(this).setTitle("Dashboards e produtividade").setItems(arrayOf("Rotação automática","Relógios internacionais","Anotações e lembretes","Indicador de expediente","Habilitar painéis","Agenda semanal / ignoradas","Quadro de tarefas","Modo fim de semana","Protetor de tela")){_,i->when(i){
-            0 -> form("Rotação automática"){check("Alternar dashboards automaticamente","rotate_pages",false);number("Intervalo (segundos)","rotate_seconds",30,10,300)}
+        AlertDialog.Builder(this).setTitle("Dashboards e produtividade").setItems(arrayOf("Rotação automática","Relógios internacionais","Anotações e lembretes","Indicador de expediente","Habilitar painéis","Agenda semanal / ignoradas","Quadro de tarefas","Modo fim de semana","Protetor de tela","Resumo matinal","Gestos")){_,i->when(i){
+            0 -> form("Rotação automática"){check("Alternar dashboards automaticamente","rotate_pages",false);(0..3).forEach{i->number(ProductivityLogic.names[i]+" (segundos)","rotate_page_"+i,prefs.getInt("rotate_seconds",30),10,300)}}
             1 -> worldSettings()
             2 -> notesMenu()
             5 -> weeklyAgenda()
             6 -> taskMenu()
             7 -> form("Modo fim de semana"){check("Ativar no sábado e domingo","weekend_mode",false);DockModule.entries.filter{it!=DockModule.CLOCK}.forEach{check(it.title,"weekend_"+it.name,it in DockSettings().weekendModules)}}
+            9 -> AlertDialog.Builder(this).setTitle("Resumo matinal").setItems(arrayOf("Consultar agora","Configurar")){_,i->if(i==0)showMorningBrief()else form("Resumo matinal"){check("Mostrar no início do expediente","morning_brief",true);number("Duração (segundos)","brief_seconds",90,15,300)}}.setNegativeButton("Fechar",null).show()
+            10 -> form("Gestos"){check("Deslizar horizontalmente entre painéis","swipe_pages",true)}
             8 -> form("Protetor de tela"){check("Ativar relógio em repouso","screen_saver",false);number("Inatividade (minutos)","saver_minutes",5,1,120)}
             4 -> form("Painéis visíveis"){check("Produtividade","panel_1",true);check("Rede","panel_2",true);check("Notícias e futebol","panel_3",true)}
             3 -> form("Indicador de expediente"){check("Mostrar progresso","module_work",true);number("Início (hora)","work_start",ProductivityLogic.DEFAULT_START,0,23);number("Fim (hora)","work_end",ProductivityLogic.DEFAULT_END,0,23)}
@@ -621,10 +634,10 @@ class MainActivity : Activity() {
         }.setNegativeButton("Fechar",null).show()
     }
     private fun editNote(old:QuickNote?){
-        val text=EditText(this).apply{hint="Anotação";setText(old?.text.orEmpty());maxLines=5;filters=arrayOf(android.text.InputFilter.LengthFilter(500))}
+        val text=EditText(this).apply{hint="Informação / alerta";setText(old?.text.orEmpty());maxLines=5;filters=arrayOf(android.text.InputFilter.LengthFilter(500))}
         var due=old?.due ?: 0L
         val dueLabel=TextView(this)
-        fun refreshDue(){dueLabel.text=if(due==0L)"Sem lembrete" else "Lembrete: "+Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}
+        fun refreshDue(){dueLabel.text=if(due==0L)"Sem horário" else "Próximo horário: "+Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}
         refreshDue()
         val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8);addView(text);addView(dueLabel)}
         body.addView(Button(this).apply{this.text="Definir data e hora";setOnClickListener{
@@ -636,22 +649,31 @@ class MainActivity : Activity() {
             },initial.year,initial.monthValue-1,initial.dayOfMonth).show()
         }})
         body.addView(Button(this).apply{this.text="Remover horário";setOnClickListener{due=0;refreshDue()}})
-        val builder=AlertDialog.Builder(this).setTitle(if(old==null)"Nova anotação" else "Editar anotação").setView(ScrollView(this).apply{addView(body)}).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
-        if(old!=null)builder.setNeutralButton("Excluir"){_,_->AlertDialog.Builder(this).setTitle("Excluir anotação?").setPositiveButton("Excluir"){_,_->notesStore.save(notesStore.load().filterNot{it.id==old.id});refreshProductivity()}.setNegativeButton("Cancelar",null).show()}
+        val repeatKeys=com.deskdock.app.util.ReminderSchedule.repeats
+        val repeat=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("Uma vez / anotação","Diariamente","Semanalmente","Mensalmente","Dias selecionados"));setSelection(repeatKeys.indexOf(old?.repeat ?: "once").coerceAtLeast(0))}
+        body.addView(TextView(this).apply{this.text="Repetição"});body.addView(repeat)
+        val days=listOf("Segunda","Terça","Quarta","Quinta","Sexta","Sábado","Domingo").mapIndexed{i,name->CheckBox(this).apply{this.text=name;isChecked=((old?.days ?: 127) and (1 shl i))!=0}}
+        val dayRow=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;days.forEach{addView(it)}}
+        body.addView(dayRow);dayRow.visibility=if(repeat.selectedItemPosition==4)View.VISIBLE else View.GONE
+        repeat.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,v:View?,position:Int,id:Long){dayRow.visibility=if(position==4)View.VISIBLE else View.GONE}
+            override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
+        }
+        val visual=CheckBox(this).apply{this.text="Destaque visual na tela";isChecked=old?.visual!=false}
+        val sound=CheckBox(this).apply{this.text="Tocar som";isChecked=old?.sound!=false}
+        body.addView(visual);body.addView(sound)
+        val builder=AlertDialog.Builder(this).setTitle(if(old==null)"Novo lembrete / alerta" else "Editar lembrete").setView(ScrollView(this).apply{addView(body)}).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
+        if(old!=null)builder.setNeutralButton("Excluir"){_,_->AlertDialog.Builder(this).setTitle("Excluir alerta?").setPositiveButton("Excluir"){_,_->notesStore.delete(old.id);refreshProductivity();syncReminder()}.setNegativeButton("Cancelar",null).show()}
         val dialog=builder.create()
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            val value=text.text.toString().trim()
-            if(value.isEmpty()){text.error="Informe uma anotação";return@setOnClickListener}
-            if(due>0 && due<=System.currentTimeMillis() && due!=old?.due){Toast.makeText(this,"Escolha um horário futuro",Toast.LENGTH_SHORT).show();return@setOnClickListener}
-            try{
-                val notes=notesStore.load().toMutableList()
-                if(old==null)notes.add(notesStore.newNote(value,due))
-                else{val i=notes.indexOfFirst{it.id==old.id};if(i>=0)notes[i]=old.copy(text=value,due=due,notified=if(due==old.due)old.notified else false)}
-                notesStore.save(notes);refreshProductivity();dialog.dismiss();if(due>0)requestNotificationPermission()
-            }catch(e:Exception){HealthMonitor.record(this,"Anotações",e);Toast.makeText(this,"Não foi possível salvar (máximo 50 anotações)",Toast.LENGTH_LONG).show()}
+            val value=text.text.toString().trim();val key=repeatKeys[repeat.selectedItemPosition]
+            val mask=if(key=="days")days.mapIndexed{i,d->if(d.isChecked)1 shl i else 0}.sum() else 127
+            try{notesStore.put(old?.id.orEmpty(),value,due,key,mask,sound.isChecked,visual.isChecked);refreshProductivity();dialog.dismiss();if(due>0)requestNotificationPermission();syncReminder()}
+            catch(e:Exception){text.error="Confira texto, horário futuro e dias selecionados (máximo 50)"}
         }}
         dialog.show()
     }
+
     private fun infoMenu(){
         AlertDialog.Builder(this).setTitle("Informações e rede").setItems(arrayOf("Internet e Wi-Fi","Histórico de quedas","Fontes RSS","Futebol","Filtro de notícias")){_,i->when(i){
             0 -> form("Internet e Wi-Fi"){check("Medir conectividade e resposta HTTPS","module_network",true);check("Exibir intensidade Wi-Fi","module_wifi",true)}
@@ -707,7 +729,7 @@ class MainActivity : Activity() {
             if(localServer?.isActive()==true && boundIp==ip.hostAddress)return
             closeLocalConfig()
             lateinit var server:LocalConfigServer
-            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}}){json->
+            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}},notesStore,{runOnUiThread{refreshProductivity();syncReminder()}}){json->
                 if(!localPending.compareAndSet(false,true))false
                 else {
                     runOnUiThread{
@@ -802,15 +824,96 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Reuniões ignoradas").setItems(events.map{it.title}.toTypedArray()){_,i->skips.set(events[i].instanceKey,false);controller.refreshCalendar()}.setNeutralButton("Restaurar todas"){_,_->skips.keys().forEach{skips.set(it,false)};controller.refreshCalendar()}.setNegativeButton("Fechar",null).show()
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
-        if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN){lastInput=android.os.SystemClock.elapsedRealtime();if(saverView!=null){hideSaver();return true}}
+        if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN){
+            lastInput=android.os.SystemClock.elapsedRealtime()
+            if(saverView!=null){gestureTracking=false;hideSaver();return true}
+            gestureX=event.x;gestureY=event.y
+            gestureTracking=settings.swipePages && !camera.isOpen() && mosaic==null && radarDialog==null && alertOverlay==null && morningOverlay==null && hasWindowFocus() && availablePages().size>1
+        }
+        if(event.pointerCount>1 || event.actionMasked==android.view.MotionEvent.ACTION_CANCEL)gestureTracking=false
+        if(gestureTracking && event.actionMasked==android.view.MotionEvent.ACTION_MOVE){
+            val dx=event.x-gestureX;val dy=event.y-gestureY
+            val threshold=72*resources.displayMetrics.density
+            if(kotlin.math.abs(dy)>threshold && kotlin.math.abs(dy)>kotlin.math.abs(dx))gestureTracking=false
+            if(kotlin.math.abs(dx)>threshold && kotlin.math.abs(dx)>1.7f*kotlin.math.abs(dy)){
+                gestureTracking=false
+                val cancel=android.view.MotionEvent.obtain(event);cancel.action=android.view.MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()
+                val pages=availablePages();val at=pages.indexOf(pageIndex).coerceAtLeast(0)
+                pageIndex=pages[(at+(if(dx<0)1 else pages.size-1))%pages.size];dashboard.setPage(pageIndex);restartRotation(false);syncMini()
+                return true
+            }
+        }
+        if(event.actionMasked==android.view.MotionEvent.ACTION_UP)gestureTracking=false
         return super.dispatchTouchEvent(event)
+    }
+    private fun overlay(title:String,subtitle:String,body:LinearLayout):FrameLayout{
+        val v=FrameLayout(this).apply{setBackgroundColor(Color.rgb(9,15,24));elevation=40f;isClickable=true}
+        val col=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(32,20,32,20)}
+        col.addView(TextView(this).apply{text=title;textSize=18f;setTextColor(Color.rgb(148,180,220));gravity=Gravity.CENTER})
+        col.addView(TextView(this).apply{text=subtitle;textSize=14f;setTextColor(Color.LTGRAY);gravity=Gravity.CENTER;setPadding(0,8,0,8)})
+        col.addView(body,LinearLayout.LayoutParams(-1,0,1f))
+        v.addView(col,FrameLayout.LayoutParams(-1,-1));return v
+    }
+    private fun overlayButton(text:String,action:()->Unit)=Button(this).apply{this.text=text;isAllCaps=false;setOnClickListener{action()}}
+    private fun dismissReminder(){alertOverlay?.let{root.removeView(it)};alertOverlay=null;alertKey=""}
+    private fun syncReminder(){
+        if(uiScope==null || HealthMonitor.safeMode(this))return
+        val n=notesStore.pending().firstOrNull()
+        if(n==null){if(alertOverlay!=null){dismissReminder();syncMini()};return}
+        if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog!=null)return
+        if(alertKey==n.id+":"+n.pendingAt+":"+n.text && alertOverlay!=null)return
+        dismissBrief();dismissReminder();hideSaver();stopMini()
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER}
+        val message=TextView(this).apply{text=n.text;textSize=34f;gravity=Gravity.CENTER;setTextColor(Color.WHITE);setPadding(16,12,16,12)}
+        body.addView(ScrollView(this).apply{addView(message)},LinearLayout.LayoutParams(-1,0,1f))
+        val actions=LinearLayout(this).apply{gravity=Gravity.CENTER}
+        actions.addView(overlayButton("Concluir"){notesStore.acknowledge(n.id);dismissReminder();refreshProductivity();syncReminder();syncMini()})
+        actions.addView(overlayButton("Adiar 10 min"){notesStore.snooze(n.id);dismissReminder();refreshProductivity();syncReminder();syncMini()})
+        actions.addView(overlayButton("Dispensar"){notesStore.acknowledge(n.id);dismissReminder();refreshProductivity();syncReminder();syncMini()})
+        body.addView(actions)
+        val stamp=Instant.ofEpochMilli(n.pendingAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+        val v=overlay("LEMBRETE",stamp,body);alertKey=n.id+":"+n.pendingAt+":"+n.text;alertOverlay=v;root.addView(v,FrameLayout.LayoutParams(-1,-1))
+    }
+    private fun dismissBrief(){briefJob?.cancel();briefJob=null;morningOverlay?.let{root.removeView(it)};morningOverlay=null}
+    private fun checkMorningBrief(){
+        if(!settings.morningBrief || HealthMonitor.safeMode(this) || !hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog!=null || alertOverlay!=null || morningOverlay!=null)return
+        val now=ZonedDateTime.now()
+        if(!settings.working(now) || now.hour!=settings.start || now.minute>=30)return
+        val key=now.toLocalDate().toString()
+        if(prefs.getString("brief_day","")==key)return
+        val state=controller.state.value
+        if(settings.agenda && state.calendar.loading)return
+        if(settings.agenda && state.calendar.updated==null && state.calendar.error==null)return
+        if(ProductivityLogic.meetingPriority(state.events,System.currentTimeMillis(),state.calendar.updated!=null && state.calendar.error==null))return
+        prefs.edit().putString("brief_day",key).apply();showMorningBrief()
+    }
+    private fun showMorningBrief(){
+        if(alertOverlay!=null)return
+        dismissBrief();hideSaver();stopMini()
+        val state=controller.state.value;val now=ZonedDateTime.now();val date=now.toLocalDate()
+        val start=date.atStartOfDay(now.zone).toInstant().toEpochMilli();val end=date.plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
+        val events=state.weekEvents.filter{DashboardLayout.overlaps(it.startMillis,it.endMillis,start,end)}
+        val items=taskStore.load().filter{!it.done}
+        val overdue=items.count{it.due.isNotBlank() && it.due<date.toString()}
+        val upcoming=notesStore.load().filter{!it.notified && it.due in start until end}
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(12,4,12,4)}
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        fun section(t:String,lines:String){content.addView(TextView(this).apply{text=t;textSize=14f;setTextColor(Color.rgb(148,180,220));setPadding(0,8,0,3)});content.addView(TextView(this).apply{text=lines;textSize=18f;setTextColor(Color.WHITE)})}
+        section("AGENDA",if(state.agendaDate!=date.toString() || state.calendar.error!=null)"Agenda não atualizada" else events.take(8).joinToString("\n"){e->(if(e.allDay)"Dia todo" else Instant.ofEpochMilli(e.startMillis).atZone(now.zone).format(DateTimeFormatter.ofPattern("HH:mm")))+" · "+e.title}.ifBlank{"Sem compromissos"})
+        section("TAREFAS",items.size.toString()+" pendentes · "+overdue+" atrasadas")
+        section("LEMBRETES",upcoming.take(6).joinToString("\n"){Instant.ofEpochMilli(it.due).atZone(now.zone).format(DateTimeFormatter.ofPattern("HH:mm"))+" · "+it.text}.ifBlank{"Nenhum programado"})
+        val w=state.weather
+        section("CLIMA",if(w==null || System.currentTimeMillis()-w.updatedAtMillis>45*60_000L)"Previsão não atualizada" else "Mín. "+(w.todayMinC ?: "—")+"° · Máx. "+(w.todayMaxC ?: "—")+"° · Chuva "+(w.rainChance?.let{"$it%"} ?: "—")+"\n"+WeatherWarnings.upcoming(w.hourly,System.currentTimeMillis()).joinToString(" · "){it.kind})
+        body.addView(ScrollView(this).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f));body.addView(overlayButton("Voltar ao painel"){dismissBrief();syncMini()})
+        val v=overlay("RESUMO DO EXPEDIENTE",date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),body);morningOverlay=v;root.addView(v,FrameLayout.LayoutParams(-1,-1))
+        briefJob=uiScope?.launch{delay(settings.briefSeconds*1000L);dismissBrief();syncMini()}
     }
     private fun hideSaver(){saverView?.let{root.removeView(it)};saverView=null;saverClock=null;if(::settings.isInitialized && ::root.isInitialized)brightness(System.currentTimeMillis())}
     private fun updateSaver(){
         val state=controller.state.value;val now=System.currentTimeMillis()
         val warning=settings.rainAlert && state.weather?.let{now-it.updatedAtMillis<45*60_000 && WeatherWarnings.upcoming(it.hourly,now).isNotEmpty()}==true
         val meeting=settings.agenda && state.calendar.error==null && state.agendaDate==LocalDate.now().toString() && ProductivityLogic.meetingPriority(state.events,now,state.calendar.updated!=null)
-        val allowed=settings.saver && !camera.isOpen() && mosaic==null && radarDialog==null && hasWindowFocus() && !meeting && !warning && !settings.sleep
+        val allowed=settings.saver && alertOverlay==null && morningOverlay==null && !camera.isOpen() && mosaic==null && radarDialog==null && hasWindowFocus() && !meeting && !warning && !settings.sleep
         if(!allowed){if(saverView!=null)hideSaver();return}
         if(android.os.SystemClock.elapsedRealtime()-lastInput<settings.saverMinutes*60_000L)return
         if(saverView==null){

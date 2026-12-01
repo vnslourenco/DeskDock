@@ -42,6 +42,7 @@ class DockView(context: Context) : FrameLayout(context) {
     var onFootballRequested:(()->Unit)?=null
     var onPageRequested:(()->Unit)?=null
     var onPageSelected:((Int)->Unit)?=null
+    var onBriefRequested:(()->Unit)?=null
     var onWeekRequested:(()->Unit)?=null
     var onTasksRequested:(()->Unit)?=null
     var onSkipRequested:((com.deskdock.app.model.CalendarEvent)->Unit)?=null
@@ -200,6 +201,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 val value = (b.percent?.let { "$it%" } ?: "—") + status + (b.temperatureC?.let { " · " + String.format(locale,"%.1f°",it) } ?: "")
                 header.addView(label(value,13f,muted).apply { setPadding(dp(4),0,dp(10),0) })
             }
+            if(prefs.morningBrief)header.addView(action("Resumo"){onBriefRequested?.invoke()},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
             if (prefs.camera) header.addView(action("Câmera") { onCameraRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
             if(prefs.radar && !prefs.weather)header.addView(action("Radar"){onRadarRequested?.invoke()},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
             header.addView(action("Status") { onDiagnosticsRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
