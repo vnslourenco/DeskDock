@@ -50,3 +50,11 @@ Optional dashboards hidden independently; main retained for access. No network p
 
 ## 3.9
 Weekly agenda and local occurrence skips (read-only calendar); task board with browser CRUD, priority and due date; persistent foreground Wi-Fi server on port 8765 after password setup, PBKDF2 salted password, 12-hour cookie session, CSRF token and rate limit, HTTP trusted private LAN only. No cloud/Windows agent. General settings still require confirmation on phone. Weekend module allowlist and idle low-brightness clock. Radar plays sampled historical observations, not future forecasts. Additional forecast warnings use Open-Meteo hourly gusts, temperature and weather codes, not official INMET warnings. Camera implementation unchanged. Physical tests pending.
+
+
+### 3.9.6
+
+- Alertas com card central responsivo, ícones vetoriais e ações personalizadas.
+- Categoria do lembrete configurável no celular e na interface web; lembretes anteriores mantêm categoria Geral.
+- Textos longos com rolagem interna; animação de entrada respeita a preferência existente.
+- Assinatura permanente obrigatória e dados anteriores preservados nas atualizações compatíveis.
