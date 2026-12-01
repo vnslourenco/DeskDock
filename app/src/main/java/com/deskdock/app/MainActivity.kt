@@ -699,7 +699,8 @@ class MainActivity : Activity() {
             val value=text.text.toString().trim();val key=repeatKeys[repeat.selectedItemPosition]
             val mask=if(key=="days")days.mapIndexed{i,d->if(d.isChecked)1 shl i else 0}.sum() else 127
             try{notesStore.put(old?.id.orEmpty(),value,due,key,mask,sound.isChecked,visual.isChecked);refreshProductivity();dialog.dismiss();if(due>0)requestNotificationPermission();syncReminder()}
-            catch(e:Exception){text.error="Confira texto, horário futuro e dias selecionados (máximo 50)"}
+            catch(e:com.deskdock.app.util.ReminderSchedule.Invalid){text.error=e.message;Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()}
+            catch(e:Exception){text.error="Falha ao salvar. Confira o diagnóstico."}
         }}
         dialog.show()
     }
