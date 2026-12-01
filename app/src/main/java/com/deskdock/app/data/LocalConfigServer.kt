@@ -64,7 +64,7 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
         output.write(data);output.flush()
     }
     private fun redirect(socket:Socket,path:String,cookie:String?=null)=response(socket,"303 See Other","",cookie,path)
-    private fun fail(socket:Socket,status:String,message:String,back:String="/"){lastIssue=message;rejected.incrementAndGet();response(socket,status,"<section class='error'><h2>Não foi possível concluir</h2><p>"+html(message)+"</p><p><a href='"+back+"'>Voltar</a> · <a href='/status'>Diagnóstico da conexão</a></p><p>Use Voltar do navegador para recuperar o formulário.</p></section>")}
+    private fun fail(socket:Socket,status:String,message:String,back:String="/"){lastIssue=message;rejected.incrementAndGet();response(socket,status,"<section class='error'><h2>Não foi possível concluir</h2><p>"+html(message)+"</p><p><a href='"+back+"'>Voltar</a> · <a href='/status'>Diagnóstico da conexão</a></p><p>Use Voltar do navegador para recuperar o formulário. A última falha real fica registrada no diagnóstico.</p></section>")}
     private fun form(token:String):String=buildString{
         append(nav("settings"))
         append("<div class='pagehead'><div><h2>Configurações do painel</h2><p>Selecione uma categoria. A prévia é ilustrativa. Confirme alterações no celular.</p></div></div><form id='settings' method='post' action='/save'><input type='hidden' name='code' value='"+token+"'><input type='hidden' name='baseline' value='"+SettingsBackup.fingerprint(prefs)+"'><input type='hidden' name='module_order' value='"+html(SettingsBackup.order(prefs))+"'>")
@@ -130,11 +130,11 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
         }
     }
     private fun remindersPage(session:Session):String=buildString{
-        append(nav("reminders")+"<div class='pagehead'><div><h2>Lembretes e alertas</h2><p>Horários no fuso do celular. Selecione a primeira data e hora.</p></div></div>")
+        append(nav("reminders")+"<div class='pagehead'><div><h2>Lembretes e alertas</h2><p>Horários no fuso do celular. Para alertas recorrentes, basta indicar a hora; a próxima ocorrência válida será calculada automaticamente. Data opcional. Para anotações sem alerta, deixe data e hora vazias.</p></div></div>")
         fun hidden(n:QuickNote?)="<input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='id' value='"+html(n?.id.orEmpty())+"'>"
         fun fields(n:QuickNote?){
             val stamp=n?.due?.takeIf{it>0}?.let{java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))}.orEmpty()
-            append("<label>Informação <input name='text' required maxlength='500' value='"+html(n?.text.orEmpty())+"'></label><label>Data e hora <input type='datetime-local' name='due' value='"+stamp+"'></label><label>Repetição <select name='repeat'>")
+            append("<label>Informação <input name='text' required maxlength='500' value='"+html(n?.text.orEmpty())+"'></label><label>Data inicial (opcional) <input type='date' name='date' value='"+stamp.substringBefore('T').takeIf{stamp.isNotEmpty()}.orEmpty()+"'></label><label>Horário <input type='time' name='time' value='"+stamp.substringAfter('T',"")+"'></label><label>Repetição <select name='repeat'>")
             listOf("once" to "Uma vez / anotação","daily" to "Diariamente","weekly" to "Semanalmente","monthly" to "Mensalmente","days" to "Dias selecionados").forEach{(k,v)->append("<option value='"+k+"'"+(if((n?.repeat ?: "once")==k)" selected" else "")+">"+v+"</option>")}
             append("</select></label><p>Dias da semana (repetição por dias)</p><div class='actions'>")
             listOf("Seg","Ter","Qua","Qui","Sex","Sáb","Dom").forEachIndexed{i,v->append("<label><input type='checkbox' name='day"+i+"' value='1'"+(if(((n?.days ?: 127) and (1 shl i))!=0)" checked" else "")+">"+v+"</label>")}
@@ -172,9 +172,13 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
     private fun handle(socket:Socket){
         socket.soTimeout=4000
         var back="/"
+        var requestStarted=false
         try{
             val deadline=SystemClock.elapsedRealtime()+15_000L
-            val req=LocalConfigHttp.read(BufferedInputStream(socket.getInputStream())){if(!isActive() || SystemClock.elapsedRealtime()>deadline)throw LocalConfigHttp.Invalid("Tempo limite da solicitação excedido.")}
+            val input=BufferedInputStream(socket.getInputStream());input.mark(1)
+            if(input.read()<0)return
+            requestStarted=true;input.reset()
+            val req=LocalConfigHttp.read(input){if(!isActive() || SystemClock.elapsedRealtime()>deadline)throw LocalConfigHttp.Invalid("Tempo limite da solicitação excedido.")}
             requests.incrementAndGet()
             if(!LocalConfigHttp.allowedHost(req,host,address)){fail(socket,"403 Forbidden","Endereço ou origem inválida. Abra o endereço IP indicado no celular.");return}
             val now=SystemClock.elapsedRealtime()
@@ -222,10 +226,9 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
                     when(req.path){
                         "/note-put"->{
                             val old=notes.load().firstOrNull{it.id==id}
-                            val dueText=data["due"].orEmpty()
-                            val parsed=if(dueText.isBlank())0L else java.time.LocalDateTime.parse(dueText).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-                            val due=if(old!=null && old.due/60000==parsed/60000)old.due else parsed
                             val repeat=data["repeat"].orEmpty()
+                            val parsed=com.deskdock.app.util.ReminderSchedule.fromWeb(data["date"].orEmpty(),data["time"].orEmpty(),repeat,System.currentTimeMillis())
+                            val due=if(old!=null && old.due/60000==parsed/60000)old.due else parsed
                             val days=if(repeat=="days")(0..6).sumOf{if(data["day"+it]=="1")1 shl it else 0} else 127
                             notes.put(id,data["text"].orEmpty(),due,repeat,days,data["sound"]=="1",data["visual"]=="1")
                         }
@@ -255,10 +258,11 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
                 else->fail(socket,"404 Not Found","Ação não encontrada.")
             }
         }catch(e:LocalConfigHttp.Invalid){runCatching{fail(socket,"400 Bad Request",e.reason,back)}}
-        catch(e:SocketTimeoutException){lastIssue="Conexão interrompida ou navegador abriu uma conexão sem enviar dados.";runCatching{response(socket,"408 Request Timeout","<p>Tempo limite excedido. Recarregue a página.</p>")}}
+        catch(e:SocketTimeoutException){if(requestStarted)runCatching{fail(socket,"408 Request Timeout","Envio interrompido: tempo limite excedido.",back)}}
         catch(e:java.time.format.DateTimeParseException){runCatching{fail(socket,"422 Unprocessable Content","Data ou horário inválido. Confira os campos.",back)}}
+        catch(e:com.deskdock.app.util.ReminderSchedule.Invalid){runCatching{fail(socket,"422 Unprocessable Content",e.message ?: "Lembrete inválido.",back)}}
         catch(e:IllegalArgumentException){runCatching{fail(socket,"422 Unprocessable Content",e.message?.takeIf{it.startsWith("Informe")||it.startsWith("Prioridade")||it.startsWith("Campo")||it.startsWith("Ordem")} ?: if(back=="/reminders")"Confira o texto, horário futuro, repetição, dias da semana e limite de 50 lembretes." else if(back=="/tasks")"Confira título, prazo, prioridade e limite de 200 tarefas." else "Verifique os campos e os limites das configurações.",back)}}
-        catch(e:IOException){lastIssue="Conexão encerrada pelo navegador ou pela rede."}
+        catch(e:IOException){if(requestStarted)Log.d("DeskDockConfig","Cliente encerrou conexão durante a solicitação") }
         catch(e:Exception){Log.w("DeskDockConfig","Solicitação: "+e.javaClass.simpleName);runCatching{fail(socket,"500 Internal Server Error","Falha interna ao processar ("+e.javaClass.simpleName+"). Consulte o diagnóstico.",back)}}
     }
     companion object { private val PREVIEW_SCRIPT = """
