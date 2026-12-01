@@ -134,6 +134,9 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
         fun hidden(n:QuickNote?)="<input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='id' value='"+html(n?.id.orEmpty())+"'>"
         fun fields(n:QuickNote?){
             val stamp=n?.due?.takeIf{it>0}?.let{java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))}.orEmpty()
+            append("<label>Categoria <select name='category'>")
+            com.deskdock.app.util.ReminderCategory.entries.forEach{c->append("<option value='"+c.key+"'"+(if(com.deskdock.app.util.ReminderCategory.from(n?.category)==c)" selected" else "")+">"+html(c.label)+"</option>")}
+            append("</select></label>")
             append("<label>Informação <input name='text' required maxlength='500' value='"+html(n?.text.orEmpty())+"'></label><label>Data inicial (opcional) <input type='date' name='date' value='"+stamp.substringBefore('T').takeIf{stamp.isNotEmpty()}.orEmpty()+"'></label><label>Horário <input type='time' name='time' value='"+stamp.substringAfter('T',"")+"'></label><label>Repetição <select name='repeat'>")
             listOf("once" to "Uma vez / anotação","daily" to "Diariamente","weekly" to "Semanalmente","monthly" to "Mensalmente","days" to "Dias selecionados").forEach{(k,v)->append("<option value='"+k+"'"+(if((n?.repeat ?: "once")==k)" selected" else "")+">"+v+"</option>")}
             append("</select></label><p>Dias da semana (repetição por dias)</p><div class='actions'>")
@@ -142,7 +145,7 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
         }
         append("<fieldset class='newitem'><legend>Novo alerta</legend><form method='post' action='/note-put'>"+hidden(null));fields(null);append("<button class='primary'>Adicionar</button></form></fieldset>")
         notes.load().forEach{n->
-            append("<section class='itemcard'><details><summary>"+html(n.text)+(if(n.pendingAt>0)" · Pendente" else if(n.notified)" · Encerrado" else "")+"<small> · "+(if(n.due>0)java.time.Instant.ofEpochMilli(n.due).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")) else "Sem horário")+"</small></summary><form method='post' action='/note-put'>"+hidden(n));fields(n);append("<button>Salvar edição</button></form></details><div class='actions'>")
+            append("<section class='itemcard'><details><summary>"+html(n.text)+" · "+html(com.deskdock.app.util.ReminderCategory.from(n.category).label)+(if(n.pendingAt>0)" · Pendente" else if(n.notified)" · Encerrado" else "")+"<small> · "+(if(n.due>0)java.time.Instant.ofEpochMilli(n.due).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")) else "Sem horário")+"</small></summary><form method='post' action='/note-put'>"+hidden(n));fields(n);append("<button>Salvar edição</button></form></details><div class='actions'>")
             if(n.pendingAt>0)append("<form method='post' action='/note-ack'>"+hidden(n)+"<button>Concluir alerta</button></form><form method='post' action='/note-snooze'>"+hidden(n)+"<button>Adiar 10 min</button></form>")
             append("<form method='post' action='/note-delete'>"+hidden(n)+"<button class='danger'>Excluir</button></form></div></section>")
         }
@@ -230,7 +233,7 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
                             val parsed=com.deskdock.app.util.ReminderSchedule.fromWeb(data["date"].orEmpty(),data["time"].orEmpty(),repeat,System.currentTimeMillis())
                             val due=if(old!=null && old.due/60000==parsed/60000)old.due else parsed
                             val days=if(repeat=="days")(0..6).sumOf{if(data["day"+it]=="1")1 shl it else 0} else 127
-                            notes.put(id,data["text"].orEmpty(),due,repeat,days,data["sound"]=="1",data["visual"]=="1")
+                            notes.put(id,data["text"].orEmpty(),due,repeat,days,data["sound"]=="1",data["visual"]=="1",data["category"] ?: old?.category ?: "general")
                         }
                         "/note-delete"->notes.delete(id)
                         "/note-ack"->notes.acknowledge(id)
