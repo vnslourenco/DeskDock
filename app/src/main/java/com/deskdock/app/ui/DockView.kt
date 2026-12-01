@@ -162,7 +162,7 @@ class DockView(context: Context) : FrameLayout(context) {
         moduleScale = 1f
         if (night) accent = Color.rgb(Color.red(accent)*2/3,Color.green(accent)*2/3,Color.blue(accent)*2/3)
         val allEnabled = buildSet { add(DockModule.CLOCK); if(prefs.weather) { add(DockModule.WEATHER); add(DockModule.FORECAST) }; if(prefs.agenda) add(DockModule.AGENDA); if(prefs.fx) add(DockModule.FX); if(prefs.timer) add(DockModule.TIMER); if(prefs.world)add(DockModule.WORLD);if(prefs.notes)add(DockModule.NOTES);if(prefs.workProgress)add(DockModule.WORK);if(prefs.network || prefs.wifi)add(DockModule.NETWORK);if(prefs.rss)add(DockModule.RSS);if(prefs.football)add(DockModule.FOOTBALL) }
-        val pages=ProductivityLogic.pages(allEnabled)
+        val pages=ProductivityLogic.pages(allEnabled,prefs.hiddenPages)
         val page=if(requestedPage !in pages)0 else requestedPage
         val pageChanged=shownPage!=page
         shownPage=page
@@ -267,7 +267,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.WORK -> listOf(s.now/60_000)
                 DockModule.NETWORK -> listOf(info.network,s.now/60_000)
                 DockModule.RSS -> listOf(info.news,info.newsAt,info.newsError)
-                DockModule.FOOTBALL -> listOf(info.football,info.footballAt,info.footballError)
+                DockModule.FOOTBALL -> listOf(info.football,info.footballAt,info.footballError,info.news)
             }
             return common+data
         }
@@ -379,6 +379,8 @@ class DockView(context: Context) : FrameLayout(context) {
             info.footballAt?.let{add(c,label("ESPN · "+stamp(it),11f,muted),5)}
             info.footballError?.let{add(c,label(it,11f,Color.rgb(245,174,112)),4)}
         }
+        val headlines=info.news.filter{it.title.contains("Corinthians",true)}.take(3)
+        if(headlines.isNotEmpty()){add(c,heading("CORINTHIANS · MANCHETES"),8);headlines.forEach{add(c,label(it.title,14f,foreground),5)}}
         c.setOnClickListener{onFootballRequested?.invoke()}
     }
     private fun exchange(parent:LinearLayout,s:DashboardState) {

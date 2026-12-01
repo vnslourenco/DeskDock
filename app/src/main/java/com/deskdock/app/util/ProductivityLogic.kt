@@ -17,7 +17,7 @@ object ProductivityLogic {
     const val DEFAULT_RSS="https://g1.globo.com/rss/g1/sp/sao-paulo/\nhttps://g1.globo.com/rss/g1/mundo/\nhttps://pox.globo.com/rss/ge/"
     const val DEFAULT_INFO=true
     fun city(id:String)=when(id){"America/Sao_Paulo"->"São Paulo";"Europe/Moscow"->"Moscou";else->id.substringAfterLast('/').replace('_',' ')}
-    fun pages(enabled:Set<DockModule>):List<Int> = groups.indices.filter{index-> index==0 || groups[index].any{it!=DockModule.CLOCK && it in enabled}}
+    fun pages(enabled:Set<DockModule>,hidden:Set<Int> = emptySet()):List<Int> = groups.indices.filter{index-> index==0 || (index !in hidden && groups[index].any{it!=DockModule.CLOCK && it in enabled})}
     fun meetingPriority(events:List<CalendarEvent>,now:Long,fresh:Boolean):Boolean =
         fresh && (Agenda.active(events,now).isNotEmpty() || Agenda.next(events,now)?.let{it.startMillis-now<=300_000L}==true)
     data class Work(val elapsed:Long,val remaining:Long,val percent:Int)

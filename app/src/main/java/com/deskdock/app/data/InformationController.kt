@@ -27,7 +27,7 @@ class InformationController(private val c:Context){
     fun refreshNetwork(){
         val s=scope ?: return
         val p=DockSettings.read(prefs)
-        if(!permitted() || (!p.network && !p.wifi) || net?.isActive==true)return
+        if(!permitted() || (2 in p.hiddenPages || (!p.network && !p.wifi)) || net?.isActive==true)return
         net=s.launch{
             try{val sample=withContext(Dispatchers.IO){repo.sample(p.network,p.wifi).let{repo.history(it,p.network)}};mutable.update{it.copy(network=sample)}}
             catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(c,"Rede",e)}
@@ -35,7 +35,8 @@ class InformationController(private val c:Context){
     }
     fun refreshNews(force:Boolean=false){
         val s=scope ?: return
-        if(!permitted() || !DockSettings.read(prefs).rss || rss?.isActive==true)return
+        val settings=DockSettings.read(prefs)
+        if(!permitted() || 3 in settings.hiddenPages || !settings.rss || rss?.isActive==true)return
         val now=System.currentTimeMillis()
         if(!force && now-lastNewsAttempt<30*60_000L)return
         lastNewsAttempt=now
@@ -43,7 +44,7 @@ class InformationController(private val c:Context){
         if(urls.isEmpty()){mutable.update{it.copy(news=emptyList(),newsAt=null,newsError="Cadastre fontes RSS")};return}
         rss=s.launch{
             try{
-                val (items,failures)=withContext(Dispatchers.IO){repo.news(urls)}
+                val (items,failures)=withContext(Dispatchers.IO){repo.news(urls,settings.filterNews)}
                 if(failures>=urls.size)mutable.update{it.copy(newsError="Fontes indisponíveis")}
                 else mutable.update{it.copy(news=items,newsAt=System.currentTimeMillis(),newsError=if(failures>0)"Algumas fontes indisponíveis" else null)}
             }catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(c,"RSS",e);mutable.update{it.copy(newsError="Falha na atualização")}}
@@ -51,7 +52,8 @@ class InformationController(private val c:Context){
     }
     fun refreshFootball(force:Boolean=false){
         val s=scope ?: return
-        if(!permitted() || !DockSettings.read(prefs).football || football?.isActive==true)return
+        val settings=DockSettings.read(prefs)
+        if(!permitted() || 3 in settings.hiddenPages || !settings.football || football?.isActive==true)return
         val now=System.currentTimeMillis()
         val data=mutable.value.football
         val near=data?.live!=null || data?.next?.let{it.date-now in -3*3_600_000L..3_600_000L}==true
@@ -68,6 +70,7 @@ class InformationController(private val c:Context){
         }
     }
     fun configChanged(){
+        net?.cancel();net=null
         rss?.cancel();rss=null;football?.cancel();football=null
         mutable.update{it.copy(news=emptyList(),newsAt=null,newsError=null,football=null,footballAt=null,footballError=null)}
         lastNewsAttempt=0;lastFootballAttempt=0
