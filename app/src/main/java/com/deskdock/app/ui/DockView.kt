@@ -185,7 +185,7 @@ class DockView(context: Context) : FrameLayout(context) {
             return
         }
         restScreen.visibility = GONE; shell.visibility = VISIBLE
-        cameraPreviewHost.visibility=if(page==0 && prefs.camera && prefs.cameraMini && newMode==DashboardMode.NORMAL)VISIBLE else GONE
+        cameraPreviewHost.visibility=if(page==0 && prefs.camera && prefs.cameraMini)VISIBLE else GONE
         if (rebuildHeader || header.childCount == 0) {
             header.removeAllViews()
             val brand = column()

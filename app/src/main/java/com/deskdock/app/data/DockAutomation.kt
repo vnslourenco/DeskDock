@@ -53,12 +53,13 @@ object DockAutomation {
             notify(c,52,"Temporizador encerrado","O tempo configurado terminou.")
         }
     }
-    fun notify(c:Context,id:Int,title:String,body:String) {
+    fun notify(c:Context,id:Int,title:String,body:String,sound:Boolean=true) {
         try {
             val manager=c.getSystemService(NotificationManager::class.java) ?: return
-            manager.createNotificationChannel(NotificationChannel(CHANNEL,"Alertas DeskDock",NotificationManager.IMPORTANCE_DEFAULT))
+            val channel=if(sound)CHANNEL else "deskdock_silent"
+            manager.createNotificationChannel(NotificationChannel(channel,if(sound)"Alertas DeskDock" else "Lembretes silenciosos",if(sound)NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_LOW).apply{if(!sound){setSound(null,null);enableVibration(false)}})
             val pi=PendingIntent.getActivity(c,100+id,Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            manager.notify(id,Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body)
+            manager.notify(id,Notification.Builder(c,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(pi).setAutoCancel(true).build())
         } catch(_:SecurityException){}
     }

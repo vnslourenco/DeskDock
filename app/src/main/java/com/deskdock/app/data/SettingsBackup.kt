@@ -17,11 +17,13 @@ object SettingsBackup {
         "Expediente" to listOf(n("work_start","Início (hora)",ProductivityLogic.DEFAULT_START,0,23),n("work_end","Fim (hora)",ProductivityLogic.DEFAULT_END,0,23),b("weekends_off","Descansar fins de semana",ProductivityLogic.DEFAULT_WEEKENDS_OFF),b("holidays_off","Respeitar feriados",false),b("sp_holidays","Feriados de São Paulo",false),b("thermal_alert","Alerta térmico"),n("thermal_threshold","Temperatura de alerta (°C)",42,35,50),n("camera_seconds","Tempo da câmera (segundos)",30,10,300)),
         "Modo fim de semana" to (listOf(b("weekend_mode","Ativar aos sábados e domingos",false))+DockModule.entries.filter{it!=DockModule.CLOCK}.map{b("weekend_"+it.name,it.title,it in DockSettings().weekendModules)}),
         "Protetor de tela" to listOf(b("screen_saver","Relógio em repouso",false),n("saver_minutes","Inatividade (minutos)",5,1,120)),
+        "Resumo matinal" to listOf(b("morning_brief","Mostrar ao iniciar expediente"),n("brief_seconds","Duração do resumo (segundos)",90,15,300)),
+        "Navegação" to (listOf(b("swipe_pages","Deslizar entre painéis"))+(0..3).map{n("rotate_page_"+it,ProductivityLogic.names[it]+" (segundos)",30,10,300)}),
         "Produtividade" to listOf(b("module_tasks","Quadro de tarefas"),b("module_week","Agenda semanal"),b("rotate_pages","Rotação automática",false),n("rotate_seconds","Intervalo de rotação (segundos)",30,10,300),b("module_world","Relógios internacionais"),b("module_notes","Anotações e lembretes"),b("module_work","Tempo de expediente"),b("module_network","Monitoramento de internet"),b("module_wifi","Sinal Wi-Fi"),b("module_rss","Notícias RSS",ProductivityLogic.DEFAULT_INFO),b("filter_news","Ocultar notícias policiais e violentas"),b("module_football","Futebol",ProductivityLogic.DEFAULT_INFO)),
         "Posição e tamanho" to DockModule.entries.flatMap { listOf(b("right_"+it.name,it.title+" à direita",it in DashboardLayout.defaultRight),n("size_"+it.name,it.title+" (%)",100,75,125)) }
     )
     val fields=groups.values.flatten()
-    fun value(p:SharedPreferences,f:SettingField):Any=when(val d=f.default){is Boolean -> runCatching{p.getBoolean(f.key,d)}.getOrDefault(d);is Int->runCatching{p.getInt(f.key,d)}.getOrDefault(d).coerceIn(f.min,f.max);else->d}
+    fun value(p:SharedPreferences,f:SettingField):Any=if(f.key.startsWith("rotate_page_"))p.getInt(f.key,p.getInt("rotate_seconds",30)).coerceIn(10,300) else when(val d=f.default){is Boolean -> runCatching{p.getBoolean(f.key,d)}.getOrDefault(d);is Int->runCatching{p.getInt(f.key,d)}.getOrDefault(d).coerceIn(f.min,f.max);else->d}
     fun order(p:SharedPreferences)=DashboardLayout.order(runCatching{p.getString("module_order",null)}.getOrNull()).joinToString(","){it.name}
     fun snapshot(p:SharedPreferences):JSONObject=JSONObject().apply {
         fields.forEach{put(it.key,value(p,it))}

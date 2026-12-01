@@ -13,7 +13,7 @@ import com.deskdock.app.util.DashboardLayout
 import com.deskdock.app.util.ProductivityLogic
 
 /** Explicit, short-lived local session. Non-sensitive settings only; every write needs phone approval. */
-class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPreferences,private val password:LocalPassword,private val tasks:TaskStore,private val tasksChanged:()->Unit,private val propose:(JSONObject)->Boolean):Closeable {
+class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPreferences,private val password:LocalPassword,private val tasks:TaskStore,private val tasksChanged:()->Unit,private val notes:NotesStore,private val notesChanged:()->Unit,private val propose:(JSONObject)->Boolean):Closeable {
     private val server=ServerSocket().also{ socket ->
         try{socket.reuseAddress=true;socket.bind(InetSocketAddress(ip,LocalConfigHttp.PORT),8);socket.soTimeout=1000}
         catch(e:IOException){runCatching{socket.close()};throw e}
@@ -84,7 +84,7 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
         append("</script>")
     }
     private fun login()="<p>Acesso local do DeskDock. Use exclusivamente sua rede Wi-Fi de confiança; HTTP não é criptografado.</p><form method='post' action='/login'><label>Senha <input name='password' type='password' required minlength='8' maxlength='128' autocomplete='current-password'></label><button class='primary'>Entrar</button></form>"
-    private fun home(session:Session)="<p><a href='/tasks'>Quadro de tarefas</a> · <a href='/settings'>Configurações e prévia</a></p><form method='post' action='/logout'><input type='hidden' name='code' value='"+session.csrf+"'><button>Sair</button></form>"
+    private fun home(session:Session)="<p><a href='/tasks'>Quadro de tarefas</a> · <a href='/reminders'>Lembretes e alertas</a> · <a href='/settings'>Configurações e prévia</a></p><form method='post' action='/logout'><input type='hidden' name='code' value='"+session.csrf+"'><button>Sair</button></form>"
     private fun taskPage(session:Session):String=buildString{
         append("<p><a href='/'>Início</a> · <a href='/settings'>Configurações</a></p><h2>Minhas tarefas</h2>")
         fun hidden(id:String)="<input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='id' value='"+html(id)+"'>"
@@ -99,6 +99,24 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
         items.forEach{t->
             append("<fieldset><legend>"+html(if(t.done)"Concluída · "+t.title else t.title)+"</legend><form method='post' action='/task-put'>"+hidden(t.id));fields(t);append("<button>Salvar edição</button></form>")
             append("<form method='post' action='/task-toggle'>"+hidden(t.id)+"<button>"+(if(t.done)"Reabrir" else "Concluir")+"</button></form><form method='post' action='/task-delete'>"+hidden(t.id)+"<button>Excluir</button></form></fieldset>")
+        }
+    }
+    private fun remindersPage(session:Session):String=buildString{
+        append("<p><a href='/'>Início</a> · <a href='/tasks'>Tarefas</a></p><h2>Lembretes e alertas</h2><p>Horários no fuso do celular. Selecione a primeira data e hora. Som depende das permissões e volume do Android.</p>")
+        fun hidden(n:QuickNote?)="<input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='id' value='"+html(n?.id.orEmpty())+"'>"
+        fun fields(n:QuickNote?){
+            val stamp=n?.due?.takeIf{it>0}?.let{java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))}.orEmpty()
+            append("<label>Informação <input name='text' required maxlength='500' value='"+html(n?.text.orEmpty())+"'></label><label>Data e hora <input type='datetime-local' name='due' value='"+stamp+"'></label><label>Repetição <select name='repeat'>")
+            listOf("once" to "Uma vez / anotação","daily" to "Diariamente","weekly" to "Semanalmente","monthly" to "Mensalmente","days" to "Dias selecionados").forEach{(k,v)->append("<option value='"+k+"'"+(if((n?.repeat ?: "once")==k)" selected" else "")+">"+v+"</option>")}
+            append("</select></label><p>Dias da semana (repetição por dias)</p><div class='actions'>")
+            listOf("Seg","Ter","Qua","Qui","Sex","Sáb","Dom").forEachIndexed{i,v->append("<label><input type='checkbox' name='day"+i+"' value='1'"+(if(((n?.days ?: 127) and (1 shl i))!=0)" checked" else "")+">"+v+"</label>")}
+            append("</div><label>Destaque visual <input name='visual' type='checkbox' value='1'"+(if(n?.visual!=false)" checked" else "")+"></label><label>Som <input name='sound' type='checkbox' value='1'"+(if(n?.sound!=false)" checked" else "")+"></label>")
+        }
+        append("<fieldset><legend>Novo alerta</legend><form method='post' action='/note-put'>"+hidden(null));fields(null);append("<button class='primary'>Adicionar</button></form></fieldset>")
+        notes.load().forEach{n->
+            append("<fieldset><legend>"+html(n.text)+(if(n.pendingAt>0)" · Pendente" else if(n.notified)" · Encerrado" else "")+"</legend><form method='post' action='/note-put'>"+hidden(n));fields(n);append("<button>Salvar edição</button></form>")
+            if(n.pendingAt>0)append("<form method='post' action='/note-ack'>"+hidden(n)+"<button>Concluir alerta</button></form><form method='post' action='/note-snooze'>"+hidden(n)+"<button>Adiar 10 min</button></form>")
+            append("<form method='post' action='/note-delete'>"+hidden(n)+"<button>Excluir</button></form></fieldset>")
         }
     }
     private fun handle(socket:Socket){
@@ -125,7 +143,7 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
             if(req.method=="GET"){
                 if(req.path=="/favicon.ico"){response(socket,"404 Not Found","");return}
                 if(session==null){response(socket,"200 OK",login());return}
-                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));else->response(socket,"404 Not Found","<a href='/'>Voltar</a>")}
+                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/reminders"->response(socket,"200 OK",remindersPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));else->response(socket,"404 Not Found","<a href='/'>Voltar</a>")}
                 return
             }
             if(req.method!="POST" || session==null || !MessageDigest.isEqual(session.csrf.toByteArray(),req.form["code"].orEmpty().toByteArray())){response(socket,"403 Forbidden","Sessão inválida. <a href='/'>Entrar</a>");return}
@@ -136,6 +154,24 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
                     val id=data["id"].orEmpty()
                     when(req.path){"/task-put"->tasks.put(id,data["title"].orEmpty(),data["priority"]?.toIntOrNull() ?: -1,data["due"].orEmpty());"/task-toggle"->tasks.toggle(id);else->tasks.delete(id)}
                     tasksChanged();response(socket,"200 OK","<p>Tarefa atualizada.</p><p><a href='/tasks'>Voltar ao quadro</a></p>")
+                }
+                "/note-put","/note-delete","/note-ack","/note-snooze"->{
+                    val id=data["id"].orEmpty()
+                    when(req.path){
+                        "/note-put"->{
+                            val old=notes.load().firstOrNull{it.id==id}
+                            val dueText=data["due"].orEmpty()
+                            val parsed=if(dueText.isBlank())0L else java.time.LocalDateTime.parse(dueText).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            val due=if(old!=null && old.due/60000==parsed/60000)old.due else parsed
+                            val repeat=data["repeat"].orEmpty()
+                            val days=if(repeat=="days")(0..6).sumOf{if(data["day"+it]=="1")1 shl it else 0} else 127
+                            notes.put(id,data["text"].orEmpty(),due,repeat,days,data["sound"]=="1",data["visual"]=="1")
+                        }
+                        "/note-delete"->notes.delete(id)
+                        "/note-ack"->notes.acknowledge(id)
+                        else->notes.snooze(id)
+                    }
+                    notesChanged();response(socket,"200 OK",remindersPage(session))
                 }
                 "/save"->{
                     val json=JSONObject()
@@ -182,7 +218,7 @@ function paint(){
  if(on('module_battery'))pill('85% · '+(scenario==='hot'?Number(val('thermal_threshold'))+1:36)+'°');
  if(on('module_camera'))pill('Câmera');if(on('module_radar')&&!on('module_weather'))pill('Radar');pill('Status');pill('Ajustes');
  const nav=by('miniNav');nav.replaceChildren();visiblePages().forEach(i=>{const b=button(names[i],()=>{page=i;selected=null;render()});b.setAttribute('aria-pressed',String(i===page));nav.append(b)});
- head.hidden=rest;nav.hidden=rest;by('columns').hidden=rest;by('cameraMini').hidden=rest||page!==0||!on('module_camera')||!on('camera_mini')||scenario==='meeting';by('restSample').hidden=!rest;
+ head.hidden=rest;nav.hidden=rest;by('columns').hidden=rest;by('cameraMini').hidden=rest||page!==0||!on('module_camera')||!on('camera_mini');by('restSample').hidden=!rest;
  const focused=page===0&&scenario==='meeting'&&on('adaptive_layout')&&on('module_agenda');
  const columns=by('columns');columns.style.gridTemplateColumns=focused?(isRight('AGENDA')?'1fr 1.45fr':'1.45fr 1fr'):'1fr 1fr';
  const off=by('offList');off.replaceChildren();

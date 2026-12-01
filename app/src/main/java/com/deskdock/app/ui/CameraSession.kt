@@ -90,9 +90,9 @@ class CameraSession(context:Context,private val compact:Boolean=false,private va
     }
     private fun connect(){
         if(!active)return
-        val mode=CameraPlaybackPlan.next(index).takeIf{!compact || index<2} ?: run{
+        val mode=CameraPlaybackPlan.next(index) ?: run{
             release();status.visibility=VISIBLE
-            status.text=if(compact)"Vídeo indisponível" else "Não foi possível reproduzir a câmera.\n"+lastError+"\nConfira a mesma URL no VLC do celular."
+            status.text=if(compact)"Vídeo indisponível · toque para ampliar" else "Não foi possível reproduzir a câmera.\n"+lastError+"\nConfira a mesma URL no VLC do celular."
             retryButton.visibility=VISIBLE;report("LibVLC · "+lastError);return
         }
         release()
