@@ -25,15 +25,19 @@ object SettingsBackup {
     val fields=groups.values.flatten()
     fun value(p:SharedPreferences,f:SettingField):Any=if(f.key.startsWith("rotate_page_"))p.getInt(f.key,p.getInt("rotate_seconds",30)).coerceIn(10,300) else when(val d=f.default){is Boolean -> runCatching{p.getBoolean(f.key,d)}.getOrDefault(d);is Int->runCatching{p.getInt(f.key,d)}.getOrDefault(d).coerceIn(f.min,f.max);else->d}
     fun fingerprint(p:SharedPreferences):String=java.security.MessageDigest.getInstance("SHA-256").digest(snapshot(p).toString().toByteArray(Charsets.UTF_8)).joinToString(""){String.format(java.util.Locale.ROOT,"%02x",it.toInt() and 255)}
-    fun fromForm(data:Map<String,String>):JSONObject {
-        val json=JSONObject()
+    fun formValues(data:Map<String,String>):Map<String,Any> {
+        val json=linkedMapOf<String,Any>()
         fields.forEach{f->when(f.default){
             is Boolean->{val v=data[f.key];require(v==null || v=="0" || v=="1"){"Campo inválido: "+f.label};json.put(f.key,v=="1")}
             is Int->{val v=data[f.key]?.toIntOrNull();require(v!=null && v in f.min..f.max){"Campo inválido: "+f.label+" ("+f.min+" a "+f.max+")"};json.put(f.key,v)}
         }}
-        json.put("module_order",data["module_order"] ?: throw IllegalArgumentException("Ordem dos módulos ausente."))
-        return validate(json)
+        val raw=data["module_order"] ?: throw IllegalArgumentException("Ordem dos módulos ausente.")
+        val parts=raw.split(",")
+        require(raw.length<=256 && parts.distinct().size==parts.size && parts.all{part->DockModule.entries.any{it.name==part}}){"Ordem dos módulos inválida."}
+        json["module_order"]=DashboardLayout.order(raw).joinToString(","){it.name}
+        return json
     }
+    fun fromForm(data:Map<String,String>):JSONObject=validate(JSONObject(formValues(data)))
     fun order(p:SharedPreferences)=DashboardLayout.order(runCatching{p.getString("module_order",null)}.getOrNull()).joinToString(","){it.name}
     fun snapshot(p:SharedPreferences):JSONObject=JSONObject().apply {
         fields.forEach{put(it.key,value(p,it))}

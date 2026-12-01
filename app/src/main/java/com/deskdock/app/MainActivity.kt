@@ -752,6 +752,7 @@ class MainActivity : Activity() {
                             }.setNegativeButton("Rejeitar",null).create()
                         d.setOnDismissListener{localPending.set(false);complete(outcome);if(approvalDialog===d)approvalDialog=null}
                         approvalDialog=d;d.show()
+                        uiScope?.launch{delay(120_000L);if(approvalDialog===d && d.isShowing)d.dismiss()}
                     }
                     true
                 }
@@ -1137,7 +1138,7 @@ class MainActivity : Activity() {
         val network = getSystemService(ConnectivityManager::class.java)
         val capabilities = network?.let { it.getNetworkCapabilities(it.activeNetwork) }
         val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        val message = "Abertura automática: "+(if(Build.VERSION.SDK_INT<29 || Settings.canDrawOverlays(this))"autorizada" else "notificação")+"\nAlarmes exatos: "+(if(DockAutomation.exactAllowed(this))"permitidos" else "aproximados")+"\nAdministrador: "+(if(DockAutomation.adminEnabled(this))"ativo" else "inativo")+"\n\nInternet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
+        val message = (localServer?.diagnostic() ?: "Servidor web: inativo")+"\n\n"+"Abertura automática: "+(if(Build.VERSION.SDK_INT<29 || Settings.canDrawOverlays(this))"autorizada" else "notificação")+"\nAlarmes exatos: "+(if(DockAutomation.exactAllowed(this))"permitidos" else "aproximados")+"\nAdministrador: "+(if(DockAutomation.adminEnabled(this))"ativo" else "inativo")+"\n\nInternet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
             "\n\nClima: " + format(s.weatherStatus) + "\n" + s.location +
             "\n\nDólar: " + format(s.exchangeStatus) + "\nBateria: " + format(s.batteryStatus) + "\nCâmera: " + format(s.cameraStatus) +
             "\n\nCalendário: " + if(checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED) "permitido" else "sem permissão"

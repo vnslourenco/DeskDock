@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - deskdock-3.9.1
+      - deskdock-3.9.2
     paths-ignore:
       - .github/LATEST_RUN_ID
 
@@ -70,6 +70,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DeskDock-3.9.1
+          name: DeskDock-3.9.2
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
