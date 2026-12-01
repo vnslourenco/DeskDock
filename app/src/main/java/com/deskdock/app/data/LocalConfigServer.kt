@@ -12,52 +12,67 @@ import com.deskdock.app.util.DockModule
 import com.deskdock.app.util.DashboardLayout
 import com.deskdock.app.util.ProductivityLogic
 
-/** Explicit, short-lived local session. Non-sensitive settings only; every write needs phone approval. */
-class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPreferences,private val password:LocalPassword,private val tasks:TaskStore,private val tasksChanged:()->Unit,private val notes:NotesStore,private val notesChanged:()->Unit,private val propose:(JSONObject)->Boolean):Closeable {
+/** Bounded concurrent private-LAN HTTP server. Session + CSRF authentication; settings changes require phone approval. */
+class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPreferences,private val password:LocalPassword,private val tasks:TaskStore,private val tasksChanged:()->Unit,private val notes:NotesStore,private val notesChanged:()->Unit,private val propose:(JSONObject,(String)->Unit)->Boolean):Closeable {
     private val server=ServerSocket().also{ socket ->
         try{socket.reuseAddress=true;socket.bind(InetSocketAddress(ip,LocalConfigHttp.PORT),8);socket.soTimeout=1000}
         catch(e:IOException){runCatching{socket.close()};throw e}
     }
     private fun randomToken()=ByteArray(32).also{SecureRandom().nextBytes(it)}.joinToString(""){String.format(Locale.ROOT,"%02x",it.toInt() and 255)}
-    private data class Session(val csrf:String,val expires:Long)
+    private class Session(val csrf:String,val expires:Long){@Volatile var approval="none"}
+    private val authLock=Any()
     private val sessions=linkedMapOf<String,Session>()
     private val nonce=ByteArray(16).also{SecureRandom().nextBytes(it)}.joinToString(""){String.format(Locale.ROOT,"%02x",it.toInt() and 255)}
     val address="http://"+ip.hostAddress+":"+server.localPort
     private val host=ip.hostAddress+":"+server.localPort
     @Volatile private var active=true
-    @Volatile private var currentSocket:Socket?=null
+    private val sockets=java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
+    private val workers=java.util.concurrent.ThreadPoolExecutor(4,4,30L,java.util.concurrent.TimeUnit.SECONDS,java.util.concurrent.ArrayBlockingQueue<Runnable>(8),java.util.concurrent.ThreadFactory{r->Thread(r,"DeskDock-http").apply{isDaemon=true}},java.util.concurrent.ThreadPoolExecutor.AbortPolicy())
+    private val started=SystemClock.elapsedRealtime()
+    private val requests=java.util.concurrent.atomic.AtomicLong()
+    private val rejected=java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var lastIssue="Nenhuma falha registrada"
     private var attempts=0
     private var lockedUntil=0L
     private val worker=Thread({
         try{
             while(active){
-                try{server.accept().use{socket->currentSocket=socket;try{if(socket.inetAddress.isSiteLocalAddress && isActive())handle(socket)}finally{currentSocket=null}}}
-                catch(_:SocketTimeoutException){}catch(_:IOException){}
+                try{
+                    val socket=server.accept()
+                    if(!socket.inetAddress.isSiteLocalAddress || !isActive()){socket.close();continue}
+                    sockets.add(socket)
+                    try{workers.execute{try{socket.use{if(isActive())handle(it)}}finally{sockets.remove(socket)}}}
+                    catch(_:java.util.concurrent.RejectedExecutionException){sockets.remove(socket);rejected.incrementAndGet();runCatching{socket.close()}}
+                }catch(_:SocketTimeoutException){}catch(_:IOException){if(active)Thread.sleep(100)}
             }
         }finally{close()}
     },"DeskDock-local-config").apply{isDaemon=true;start()}
-    override fun close(){active=false;runCatching{server.close()};runCatching{currentSocket?.close()}}
+    override fun close(){active=false;runCatching{server.close()};sockets.forEach{runCatching{it.close()}};sockets.clear();workers.shutdownNow();synchronized(authLock){sessions.clear()}}
     fun isActive()=active
     private fun html(s:String)=s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;")
     private fun page(content:String)="""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DeskDock</title>
 <style>
 *{box-sizing:border-box}[hidden]{display:none!important}body{font:15px system-ui;margin:0;padding:24px;color:#e8eef5;background:#10151d}main{max-width:1440px;margin:auto}h1{font-size:26px;margin:0 0 6px}h2{font-size:18px;margin:0 0 10px}p,small{color:#b2bfce;line-height:1.5}form{margin-top:18px}fieldset{border:1px solid #394553;border-radius:10px;padding:16px;margin:0 0 12px;min-width:0}legend{color:#c6d8ee;font-weight:650}label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:10px 0}input,button,select{font:inherit;padding:8px;border-radius:6px;border:1px solid #455568;background:#202936;color:#edf3fc}input[type=checkbox],input[type=range]{accent-color:#86b8ff}input[type=number]{width:80px}button{cursor:pointer}button:disabled{opacity:.35;cursor:default}button.primary{background:#86b8ff;color:#101927;border:0;font-weight:700}a{color:#86b8ff}.workspace{display:grid;grid-template-columns:minmax(320px,1.1fr) minmax(350px,1fr);gap:20px;align-items:start}.preview{position:sticky;top:16px;background:#151d28;border:1px solid #394553;border-radius:12px;padding:16px}.tabs,.actions{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tabs button[aria-pressed=true]{border-color:#86b8ff;background:#294368}.screen{background:#050608;border:4px solid #414958;border-radius:12px;padding:12px;min-height:240px}.screenhead{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-weight:650;font-size:11px;color:var(--accent,#94b4dc);margin-bottom:8px}.screenhead .brand{flex:1;letter-spacing:1px}.headpill{border-radius:5px;background:var(--panel,#10161e);padding:5px;color:#dbe6f1}.miniNav{display:flex;gap:4px;margin:0 0 10px}.miniNav button{flex:1;font-size:10px;padding:5px}.miniNav button[aria-pressed=true]{background:#24344a;border-color:#94b4dc}.tile span{white-space:pre-line}.previewOptions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}.previewOptions label{margin:0;justify-content:flex-start}.previewNote{font-size:12px;color:#a8b4c4;padding:8px 0}.restSample{padding:45px 10px;text-align:center;font-size:34px}.restSample small{display:block;font-size:13px}.tile .progress{height:5px;border-radius:3px;background:linear-gradient(to right,var(--accent) 45%,#343f50 45%);margin-top:6px}.offList{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.offList button{font-size:11px}.columns{display:grid;grid-template-columns:1fr 1fr;gap:10px}.col{min-width:0}.coltitle{font-size:10px;color:#a8b4c4;letter-spacing:1px;margin:0 0 7px}.tile{display:block;width:100%;text-align:left;padding:10px;margin:0 0 7px;background:var(--panel,#10161e);border:1px solid #354454;overflow-wrap:anywhere}.tile.selected{border:2px solid #86b8ff;padding:9px}.tile.off{opacity:.42}.tile b{display:block;color:var(--accent,#94b4dc);font-size:.8em;margin-bottom:5px}.tile span{display:block;font-size:1.1em;color:#ecf1f8}.tile small{font-size:.7em}.empty{padding:12px;color:#8996a6;font-size:12px;border:1px dashed #46515e}.editor{margin:12px 0 0;padding-top:10px;border-top:1px solid #394553}.editor label{justify-content:flex-start}.savebar{margin-top:10px;padding:12px 0}.savebar button{width:100%}details{margin-bottom:12px}summary{cursor:pointer;color:#c6d8ee;font-weight:650;padding:10px} @media(max-width:860px){.workspace{grid-template-columns:1fr}.preview{position:static;grid-row:1}body{padding:12px}}
-</style></head><body><main><h1>DeskDock · Configuração local</h1>"""+content+"</main></body></html>"
-    private fun response(socket:Socket,status:String,body:String,cookie:String?=null){
-        val data=page(body).toByteArray(Charsets.UTF_8)
+
+body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h1{font-size:22px;letter-spacing:.03em;padding-bottom:16px;border-bottom:1px solid #293544}h2{font-size:22px}.nav{display:flex;gap:8px;margin:18px 0 24px;flex-wrap:wrap;border-bottom:1px solid #293544;padding-bottom:12px}.nav a{padding:10px 16px;border-radius:7px;text-decoration:none;color:#b8c6d8;font-weight:600}.nav a[aria-current=page]{background:#25374e;color:#a8cbff}.pagehead{display:flex;align-items:center;justify-content:space-between;margin:0 0 20px}.pagehead p{margin:6px 0}.chip{font-size:12px;color:#a8cbff;background:#213149;padding:8px 12px;border-radius:20px}.homegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}.service,.itemcard,.error{display:block;border:1px solid #334253;background:#151e2a;padding:20px;border-radius:12px;margin:0 0 12px;text-decoration:none;overflow-wrap:anywhere}.service:hover{border-color:#759bd0}.service small{letter-spacing:.08em;color:#9bbbe4}.service h2{color:#edf3fc;margin:10px 0;font-size:20px}.service p{margin:6px 0}.itemcard summary{padding:4px 0;font-size:16px}.itemcard details{margin:0}.itemcard summary small{font-weight:400}.itemcard .actions form{margin:4px 0}.groupnav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}.groupnav button{font-size:12px}.groupnav button[aria-pressed=true]{background:#294368;border-color:#86b8ff}.settinggroup{padding:20px}.settingrow{min-height:44px;padding:5px 0;border-bottom:1px solid #263342}.settingrow:last-child{border-bottom:0}.settingrow span{flex:1}.searchrow input{max-width:60%}.savebar{display:grid;gap:8px;border-top:1px solid #394553}.savebar a{font-size:12px}.error{border-color:#b17c78}.danger{color:#eeb0aa}input[name=text],input[name=title]{width:min(65%,600px)}input[type=checkbox]{width:18px;height:18px}button:hover{border-color:#8aafd9}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #8aafd9;outline-offset:2px}@media(max-width:860px){body{padding:12px}.nav a{padding:8px}.workspace{display:flex;flex-direction:column}.fields,.preview{width:100%}.preview{order:1}.fields{order:0}.settingrow{flex-wrap:wrap}}
+</style></head><body><main><h1>DeskDock <small>· Painel de controle</small></h1>"""+content+"</main></body></html>"
+    private fun response(socket:Socket,status:String,body:String,cookie:String?=null,location:String?=null){
+        val data=if(status.startsWith("303") || status.startsWith("204"))ByteArray(0) else page(body).toByteArray(Charsets.UTF_8)
         val output=socket.getOutputStream()
-        output.write(("HTTP/1.1 "+status+"\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "+data.size+"\r\nConnection: close\r\n"+(cookie?.let{"Set-Cookie: "+it+"\r\n"} ?: "")+"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        output.write(("HTTP/1.1 "+status+"\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "+data.size+"\r\nConnection: close\r\n"+(cookie?.let{"Set-Cookie: "+it+"\r\n"} ?: "")+(location?.let{"Location: "+it+"\r\n"} ?: "")+"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
         output.write(data);output.flush()
     }
+    private fun redirect(socket:Socket,path:String,cookie:String?=null)=response(socket,"303 See Other","",cookie,path)
+    private fun fail(socket:Socket,status:String,message:String,back:String="/"){lastIssue=message;rejected.incrementAndGet();response(socket,status,"<section class='error'><h2>Não foi possível concluir</h2><p>"+html(message)+"</p><p><a href='"+back+"'>Voltar</a> · <a href='/status'>Diagnóstico da conexão</a></p><p>Use Voltar do navegador para recuperar o formulário.</p></section>")}
     private fun form(token:String):String=buildString{
-        append("<p><a href='/tasks'>Quadro de tarefas</a> · <a href='/'>Início</a></p>")
-        append("<p>Altere o painel pelo computador. A prévia é ilustrativa e não exibe sua agenda ou credenciais. Confirme no celular para salvar.</p><form id='settings' method='post' action='/save'><input type='hidden' name='code' value='"+token+"'><input type='hidden' name='module_order' value='"+html(SettingsBackup.order(prefs))+"'>")
-        append("<div class='workspace'><div class='fields'>")
+        append(nav("settings"))
+        append("<div class='pagehead'><div><h2>Configurações do painel</h2><p>Selecione uma categoria. A prévia é ilustrativa. Confirme alterações no celular.</p></div></div><form id='settings' method='post' action='/save'><input type='hidden' name='code' value='"+token+"'><input type='hidden' name='baseline' value='"+SettingsBackup.fingerprint(prefs)+"'><input type='hidden' name='module_order' value='"+html(SettingsBackup.order(prefs))+"'>")
+        append("<div class='workspace'><div class='fields'><div class='groupnav' id='groupnav'></div><label class='searchrow'>Buscar configuração <input id='settingSearch' placeholder='Ex.: brilho, agenda, rotação'></label>")
         SettingsBackup.groups.filterKeys{it!="Posição e tamanho"}.forEach{(group,fields)->
-            append("<fieldset><legend>"+html(group)+"</legend>")
+            append("<fieldset class='settinggroup' data-group='"+html(group)+"'><legend>"+html(group)+"</legend>")
             fields.forEach{f->
                 val value=SettingsBackup.value(prefs,f)
-                append("<label>"+html(f.label)+" ")
+                append("<label class='settingrow'><span>"+html(f.label)+"</span> ")
                 if(value is Boolean)append("<input type='checkbox' name='"+f.key+"' value='1' "+(if(value)"checked" else "")+">")
                 else if(f.key=="accent" || f.key=="surface_theme"){
                     val options=if(f.key=="accent")listOf("Azul aço","Azul vivo","Âmbar","Lavanda","Coral","Monocromático") else listOf("Grafite azulado","Neutro","Meia-noite")
@@ -73,7 +88,7 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
             val v=SettingsBackup.value(prefs,f);val value=if(v is Boolean){if(v)"1" else "0"}else v.toString()
             append("<input type='hidden' name='"+f.key+"' value='"+value+"'>")
         }
-        append("</div><aside class='preview'><h2>Prévia dos painéis</h2><small>Dados de exemplo. Selecione um módulo para editar. A prévia mostra os controles e os módulos ativos, mas não é uma captura pixel a pixel do celular.</small><div class='tabs' id='tabs'></div><div class='previewOptions'><label>Simular <select id='scenario'><option value='day'>Expediente</option><option value='meeting'>Reunião</option><option value='tomorrow'>Agenda encerrada</option><option value='night'>Fora do expediente</option><option value='rain'>Chuva forte</option><option value='hot'>Bateria quente</option></select></label></div><div class='screen' id='screen'><div class='screenhead' id='screenHeader'></div><div class='miniNav' id='miniNav'></div><div class='restSample' id='restSample' hidden>19:30<small>Modo descanso · toque para configurações</small></div><div class='columns' id='columns'><div class='col'><p class='coltitle'>ESQUERDA</p><div id='left'></div></div><div class='col'><p class='coltitle'>DIREITA</p><div id='right'></div></div></div><div id='cameraMini' class='previewNote' hidden>Miniatura ao vivo · toque para ampliar</div></div><div id='previewNote' class='previewNote'></div><div class='offList' id='offList'></div><div class='editor' id='editor'></div><small>Relógio e expediente compartilham posição e tamanho entre os painéis. Configurações de tempo, alertas e proteção da tela são comportamentais; a prévia não executa essas funções.</small><div class='savebar'><button class='primary' type='submit'>Enviar para aprovação no celular</button></div><button type='button' id='resetLayout'>Restaurar layout padrão</button><noscript><p>Ative JavaScript para editar a prévia.</p></noscript></aside></div></form>")
+        append("</div><aside class='preview'><h2>Prévia dos painéis</h2><small>Dados de exemplo. Selecione um módulo para editar. A prévia mostra os controles e os módulos ativos, mas não é uma captura pixel a pixel do celular.</small><div class='tabs' id='tabs'></div><div class='previewOptions'><label>Simular <select id='scenario'><option value='day'>Expediente</option><option value='meeting'>Reunião</option><option value='tomorrow'>Agenda encerrada</option><option value='night'>Fora do expediente</option><option value='rain'>Chuva forte</option><option value='hot'>Bateria quente</option></select></label></div><div class='screen' id='screen'><div class='screenhead' id='screenHeader'></div><div class='miniNav' id='miniNav'></div><div class='restSample' id='restSample' hidden>19:30<small>Modo descanso · toque para configurações</small></div><div class='columns' id='columns'><div class='col'><p class='coltitle'>ESQUERDA</p><div id='left'></div></div><div class='col'><p class='coltitle'>DIREITA</p><div id='right'></div></div></div><div id='cameraMini' class='previewNote' hidden>Miniatura ao vivo · toque para ampliar</div></div><div id='previewNote' class='previewNote'></div><div class='offList' id='offList'></div><div class='editor' id='editor'></div><small>Relógio e expediente compartilham posição e tamanho entre os painéis. Configurações de tempo, alertas e proteção da tela são comportamentais; a prévia não executa essas funções.</small><div class='savebar'><div id='saveState' role='status' aria-live='polite'>Nenhuma alteração enviada.</div><button class='primary' type='submit' id='saveButton'>Salvar configurações</button><a href='/approval'>Consultar última solicitação</a></div><button type='button' id='resetLayout'>Restaurar layout padrão</button><noscript><p>Ative JavaScript para editar a prévia.</p></noscript></aside></div></form>")
         val modules=JSONObject().apply{DockModule.entries.forEach{put(it.name,it.title)}}
         val groups=org.json.JSONArray().apply{ProductivityLogic.groups.forEach{g->put(org.json.JSONArray(g.map{it.name}))}}
         val names=org.json.JSONArray(ProductivityLogic.names)
@@ -84,9 +99,21 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
         append("</script>")
     }
     private fun login()="<p>Acesso local do DeskDock. Use exclusivamente sua rede Wi-Fi de confiança; HTTP não é criptografado.</p><form method='post' action='/login'><label>Senha <input name='password' type='password' required minlength='8' maxlength='128' autocomplete='current-password'></label><button class='primary'>Entrar</button></form>"
-    private fun home(session:Session)="<p><a href='/tasks'>Quadro de tarefas</a> · <a href='/reminders'>Lembretes e alertas</a> · <a href='/settings'>Configurações e prévia</a></p><form method='post' action='/logout'><input type='hidden' name='code' value='"+session.csrf+"'><button>Sair</button></form>"
+    private fun nav(current:String)=buildString{
+        append("<nav class='nav'>")
+        listOf("" to "Início","settings" to "Configurações","tasks" to "Tarefas","reminders" to "Lembretes","status" to "Conexão").forEach{(path,label)->append("<a href='/"+path+"'"+(if(path==current)" aria-current='page'" else "")+">"+label+"</a>")}
+        append("</nav>")
+    }
+    private fun home(session:Session)=nav("")+"<div class='pagehead'><div><h2>Central DeskDock</h2><p>Painel de gerenciamento na sua rede local</p></div><span class='chip'>● Conectado</span></div><div class='homegrid'><a class='service' href='/settings'><small>PAINÉIS</small><h2>Configurações</h2><p>Organize módulos, layout, aparência e rotação.</p></a><a class='service' href='/tasks'><small>PRODUTIVIDADE</small><h2>"+tasks.load().count{!it.done}+" tarefas pendentes</h2><p>Cadastre e gerencie tarefas.</p></a><a class='service' href='/reminders'><small>ALERTAS</small><h2>"+notes.load().count{it.due>0 && !it.notified}+" lembretes ativos</h2><p>Horário, repetição, som e destaque visual.</p></a><a class='service' href='/status'><small>CONEXÃO LOCAL</small><h2>Servidor web</h2><p>Diagnóstico e estado das solicitações.</p></a></div><form method='post' action='/logout'><input type='hidden' name='code' value='"+session.csrf+"'><button>Sair da sessão</button></form>"
+    private fun approval(session:Session):String {
+        val state=session.approval
+        val label=when(state){"pending"->"Aguardando aprovação no celular";"applied"->"Configurações aplicadas";"rejected"->"Alterações recusadas ou canceladas";"failed"->"Falha ao aplicar no celular";"unchanged"->"Nenhuma alteração";else->"Nenhuma solicitação enviada"}
+        return nav("settings")+"<section class='service'><h2>"+label+"</h2><p><a href='/approval'>Atualizar status</a> · <a href='/settings'>Voltar às configurações</a></p></section>"+if(state=="pending")"<script nonce='"+nonce+"'>setTimeout(()=>location.replace('/approval'),2000)</script>" else ""
+    }
+    private fun statusPage(session:Session)=nav("status")+"<h2>Diagnóstico da conexão</h2><div class='homegrid'><section class='service'><small>ENDEREÇO</small><h2>"+html(address)+"</h2><p>Tempo ativo: "+((SystemClock.elapsedRealtime()-started)/1000)+" s</p></section><section class='service'><small>REQUISIÇÕES</small><h2>"+requests.get()+"</h2><p>Falhas e recusas: "+rejected.get()+"</p></section><section class='service'><small>ÚLTIMA OCORRÊNCIA</small><p>"+html(lastIssue)+"</p></section><section class='service'><small>SESSÃO</small><p>Expira em "+((session.expires-SystemClock.elapsedRealtime()).coerceAtLeast(0)/60000)+" min</p><p><a href='/approval'>Status da configuração</a></p></section></div><p><a href='/status'>Atualizar diagnóstico</a></p>"
+
     private fun taskPage(session:Session):String=buildString{
-        append("<p><a href='/'>Início</a> · <a href='/settings'>Configurações</a></p><h2>Minhas tarefas</h2>")
+        append(nav("tasks")+"<div class='pagehead'><div><h2>Minhas tarefas</h2><p>Organize suas pendências e prazos.</p></div></div>")
         fun hidden(id:String)="<input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='id' value='"+html(id)+"'>"
         fun fields(t:DockTask?){
             append("<label>Tarefa <input name='title' required maxlength='240' value='"+html(t?.title.orEmpty())+"'></label><label>Prioridade <select name='priority'>")
@@ -97,12 +124,12 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
         val items=TaskStore.ordered(tasks.load())
         append("<p>"+items.count{!it.done}+" pendentes · "+items.count{it.done}+" concluídas</p>")
         items.forEach{t->
-            append("<fieldset><legend>"+html(if(t.done)"Concluída · "+t.title else t.title)+"</legend><form method='post' action='/task-put'>"+hidden(t.id));fields(t);append("<button>Salvar edição</button></form>")
-            append("<form method='post' action='/task-toggle'>"+hidden(t.id)+"<button>"+(if(t.done)"Reabrir" else "Concluir")+"</button></form><form method='post' action='/task-delete'>"+hidden(t.id)+"<button>Excluir</button></form></fieldset>")
+            append("<section class='itemcard'><details><summary>"+html(if(t.done)"Concluída · "+t.title else t.title)+"<small> · "+html(t.due.ifBlank{"Sem prazo"})+" · "+listOf("Baixa","Normal","Alta").getOrElse(t.priority){"Normal"}+"</small></summary><form method='post' action='/task-put'>"+hidden(t.id));fields(t);append("<button>Salvar edição</button></form></details><div class='actions'>")
+            append("<form method='post' action='/task-toggle'>"+hidden(t.id)+"<button>"+(if(t.done)"Reabrir" else "Concluir")+"</button></form><form method='post' action='/task-delete'>"+hidden(t.id)+"<button class='danger'>Excluir</button></form></div></section>")
         }
     }
     private fun remindersPage(session:Session):String=buildString{
-        append("<p><a href='/'>Início</a> · <a href='/tasks'>Tarefas</a></p><h2>Lembretes e alertas</h2><p>Horários no fuso do celular. Selecione a primeira data e hora. Som depende das permissões e volume do Android.</p>")
+        append(nav("reminders")+"<div class='pagehead'><div><h2>Lembretes e alertas</h2><p>Horários no fuso do celular. Selecione a primeira data e hora.</p></div></div>")
         fun hidden(n:QuickNote?)="<input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='id' value='"+html(n?.id.orEmpty())+"'>"
         fun fields(n:QuickNote?){
             val stamp=n?.due?.takeIf{it>0}?.let{java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))}.orEmpty()
@@ -114,46 +141,57 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
         }
         append("<fieldset><legend>Novo alerta</legend><form method='post' action='/note-put'>"+hidden(null));fields(null);append("<button class='primary'>Adicionar</button></form></fieldset>")
         notes.load().forEach{n->
-            append("<fieldset><legend>"+html(n.text)+(if(n.pendingAt>0)" · Pendente" else if(n.notified)" · Encerrado" else "")+"</legend><form method='post' action='/note-put'>"+hidden(n));fields(n);append("<button>Salvar edição</button></form>")
+            append("<section class='itemcard'><details><summary>"+html(n.text)+(if(n.pendingAt>0)" · Pendente" else if(n.notified)" · Encerrado" else "")+"<small> · "+(if(n.due>0)java.time.Instant.ofEpochMilli(n.due).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")) else "Sem horário")+"</small></summary><form method='post' action='/note-put'>"+hidden(n));fields(n);append("<button>Salvar edição</button></form></details><div class='actions'>")
             if(n.pendingAt>0)append("<form method='post' action='/note-ack'>"+hidden(n)+"<button>Concluir alerta</button></form><form method='post' action='/note-snooze'>"+hidden(n)+"<button>Adiar 10 min</button></form>")
-            append("<form method='post' action='/note-delete'>"+hidden(n)+"<button>Excluir</button></form></fieldset>")
+            append("<form method='post' action='/note-delete'>"+hidden(n)+"<button class='danger'>Excluir</button></form></div></section>")
         }
     }
     private fun handle(socket:Socket){
-        socket.soTimeout=8000
+        socket.soTimeout=4000
+        var back="/"
         try{
             val deadline=SystemClock.elapsedRealtime()+15_000L
-            val req=LocalConfigHttp.read(BufferedInputStream(socket.getInputStream())){if(!isActive() || SystemClock.elapsedRealtime()>deadline)throw LocalConfigHttp.Invalid("Solicitação expirada.")}
-            if(!LocalConfigHttp.allowedHost(req,host,address)){response(socket,"403 Forbidden","Origem inválida.");return}
+            val req=LocalConfigHttp.read(BufferedInputStream(socket.getInputStream())){if(!isActive() || SystemClock.elapsedRealtime()>deadline)throw LocalConfigHttp.Invalid("Tempo limite da solicitação excedido.")}
+            requests.incrementAndGet()
+            if(!LocalConfigHttp.allowedHost(req,host,address)){fail(socket,"403 Forbidden","Endereço ou origem inválida. Abra o endereço IP indicado no celular.");return}
             val now=SystemClock.elapsedRealtime()
-            sessions.entries.removeAll{it.value.expires<=now}
             val sid=req.headers["cookie"].orEmpty().split(';').map{it.trim()}.firstOrNull{it.startsWith("deskdock=")}?.substringAfter('=')
-            val session=sid?.let{sessions[it]}
+            val session=synchronized(authLock){sessions.entries.removeAll{it.value.expires<=now};sid?.let{sessions[it]}}
             if(req.method=="POST" && req.path=="/login"){
-                if(now<lockedUntil){response(socket,"429 Too Many Requests","Aguarde cinco minutos antes de tentar novamente.");return}
-                if(!password.verify(req.form["password"].orEmpty())){
-                    attempts++;if(attempts>=5){lockedUntil=now+300_000;attempts=0}
-                    response(socket,"403 Forbidden","Senha incorreta. <a href='/'>Voltar</a>");return
+                val result=synchronized(authLock){
+                    if(now<lockedUntil)"locked" to "" else if(!password.verify(req.form["password"].orEmpty())){
+                        attempts++;if(attempts>=5){lockedUntil=now+300_000;attempts=0};"invalid" to ""
+                    }else{
+                        attempts=0;val id=randomToken();val next=Session(randomToken(),now+12*3_600_000L)
+                        if(sessions.size>=8)sessions.remove(sessions.keys.first());sessions[id]=next;"ok" to id
+                    }
                 }
-                attempts=0;val id=randomToken();val next=Session(randomToken(),now+12*3_600_000L)
-                if(sessions.size>=8)sessions.remove(sessions.keys.first())
-                sessions[id]=next
-                response(socket,"200 OK",home(next),"deskdock="+id+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200");return
-            }
-            if(req.method=="GET"){
-                if(req.path=="/favicon.ico"){response(socket,"404 Not Found","");return}
-                if(session==null){response(socket,"200 OK",login());return}
-                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/reminders"->response(socket,"200 OK",remindersPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));else->response(socket,"404 Not Found","<a href='/'>Voltar</a>")}
+                when(result.first){
+                    "locked"->fail(socket,"429 Too Many Requests","Muitas tentativas. Tente novamente em cinco minutos.")
+                    "invalid"->response(socket,"403 Forbidden","<p>Senha incorreta.</p>"+login())
+                    else->redirect(socket,"/","deskdock="+result.second+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200")
+                }
                 return
             }
-            if(req.method!="POST" || session==null || !MessageDigest.isEqual(session.csrf.toByteArray(),req.form["code"].orEmpty().toByteArray())){response(socket,"403 Forbidden","Sessão inválida. <a href='/'>Entrar</a>");return}
+            if(req.method=="GET"){
+                if(req.path=="/favicon.ico"){response(socket,"204 No Content","");return}
+                if(session==null){response(socket,"200 OK",login());return}
+                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/reminders"->response(socket,"200 OK",remindersPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));"/approval"->response(socket,"200 OK",approval(session));"/status"->response(socket,"200 OK",statusPage(session));else->fail(socket,"404 Not Found","Página não encontrada.")}
+                return
+            }
+            if(req.method!="POST" || session==null || !MessageDigest.isEqual(session.csrf.toByteArray(),req.form["code"].orEmpty().toByteArray())){fail(socket,"403 Forbidden","Sessão expirada ou formulário antigo. Entre novamente e reabra a página.");return}
             val data=req.form
+            back=when{req.path.startsWith("/task-")->"/tasks";req.path.startsWith("/note-")->"/reminders";req.path=="/save"->"/settings";else->"/"}
             when(req.path){
-                "/logout"->{sessions.remove(sid);response(socket,"200 OK",login(),"deskdock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")}
+                "/logout"->{synchronized(authLock){sessions.remove(sid)};redirect(socket,"/","deskdock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")}
                 "/task-put","/task-toggle","/task-delete"->{
                     val id=data["id"].orEmpty()
-                    when(req.path){"/task-put"->tasks.put(id,data["title"].orEmpty(),data["priority"]?.toIntOrNull() ?: -1,data["due"].orEmpty());"/task-toggle"->tasks.toggle(id);else->tasks.delete(id)}
-                    tasksChanged();response(socket,"200 OK","<p>Tarefa atualizada.</p><p><a href='/tasks'>Voltar ao quadro</a></p>")
+                    when(req.path){
+                        "/task-put"->{require(data["title"].orEmpty().trim().isNotBlank()){ "Informe o título da tarefa." };val priority=data["priority"]?.toIntOrNull();require(priority in 0..2){"Prioridade inválida."};tasks.put(id,data["title"].orEmpty(),priority!!,data["due"].orEmpty())}
+                        "/task-toggle"->tasks.toggle(id)
+                        else->tasks.delete(id)
+                    }
+                    tasksChanged();redirect(socket,"/tasks")
                 }
                 "/note-put","/note-delete","/note-ack","/note-snooze"->{
                     val id=data["id"].orEmpty()
@@ -171,18 +209,32 @@ class LocalConfigServer(private val ip:InetAddress,private val prefs:SharedPrefe
                         "/note-ack"->notes.acknowledge(id)
                         else->notes.snooze(id)
                     }
-                    notesChanged();response(socket,"200 OK",remindersPage(session))
+                    notesChanged();redirect(socket,"/reminders")
                 }
                 "/save"->{
-                    val json=JSONObject()
-                    SettingsBackup.fields.forEach{f->when(f.default){is Boolean->json.put(f.key,data[f.key]=="1");is Int->json.put(f.key,data[f.key]?.toIntOrNull() ?: error("Valor inválido"))}}
-                    json.put("module_order",data["module_order"] ?: error("Ordem ausente"))
-                    if(propose(SettingsBackup.validate(json)))response(socket,"200 OK","<p>Confirme as configurações no celular.</p><p><a href='/settings'>Voltar</a></p>")
-                    else response(socket,"409 Conflict","Solicitação pendente ou serviço encerrado.")
+                    if(data["baseline"]!=SettingsBackup.fingerprint(prefs)){fail(socket,"409 Conflict","As configurações foram alteradas desde que esta página foi aberta. Recarregue para evitar sobrescrever alterações.","/settings");return}
+                    val json=SettingsBackup.fromForm(data)
+                    val before=SettingsBackup.snapshot(prefs)
+                    val delta=JSONObject()
+                    val keys=json.keys();while(keys.hasNext()){val key=keys.next();if(json.get(key)!=before.opt(key))delta.put(key,json.get(key))}
+                    if(delta.length()==0){session.approval="unchanged";redirect(socket,"/approval");return}
+                    synchronized(session){
+                        if(session.approval=="pending"){fail(socket,"409 Conflict","Já existe uma solicitação aguardando aprovação. Confirme ou rejeite no celular.","/approval");return}
+                        session.approval="pending"
+                        if(!propose(delta){outcome->session.approval=outcome}){
+                            session.approval="rejected";fail(socket,"409 Conflict","Outra solicitação está aguardando aprovação ou o painel não está disponível.","/approval");return
+                        }
+                    }
+                    redirect(socket,"/approval")
                 }
-                else->response(socket,"404 Not Found","<a href='/'>Voltar</a>")
+                else->fail(socket,"404 Not Found","Ação não encontrada.")
             }
-        }catch(e:Exception){Log.w("DeskDockConfig","Solicitação: "+e.javaClass.simpleName);runCatching{response(socket,"400 Bad Request","Não foi possível processar. <a href='/'>Voltar</a>")}}
+        }catch(e:LocalConfigHttp.Invalid){runCatching{fail(socket,"400 Bad Request",e.reason,back)}}
+        catch(e:SocketTimeoutException){lastIssue="Conexão interrompida ou navegador abriu uma conexão sem enviar dados.";runCatching{response(socket,"408 Request Timeout","<p>Tempo limite excedido. Recarregue a página.</p>")}}
+        catch(e:java.time.format.DateTimeParseException){runCatching{fail(socket,"422 Unprocessable Content","Data ou horário inválido. Confira os campos.",back)}}
+        catch(e:IllegalArgumentException){runCatching{fail(socket,"422 Unprocessable Content",e.message?.takeIf{it.startsWith("Informe")||it.startsWith("Prioridade")||it.startsWith("Campo")||it.startsWith("Ordem")} ?: if(back=="/reminders")"Confira o texto, horário futuro, repetição, dias da semana e limite de 50 lembretes." else if(back=="/tasks")"Confira título, prazo, prioridade e limite de 200 tarefas." else "Verifique os campos e os limites das configurações.",back)}}
+        catch(e:IOException){lastIssue="Conexão encerrada pelo navegador ou pela rede."}
+        catch(e:Exception){Log.w("DeskDockConfig","Solicitação: "+e.javaClass.simpleName);runCatching{fail(socket,"500 Internal Server Error","Falha interna ao processar ("+e.javaClass.simpleName+"). Consulte o diagnóstico.",back)}}
     }
     companion object { private val PREVIEW_SCRIPT = """
 const f=document.getElementById('settings'), by=id=>document.getElementById(id), field=k=>f.elements.namedItem(k);
@@ -242,7 +294,7 @@ function paint(){
  if(rest)notes.push('Modo descanso: somente o relógio aparece fora do expediente.');
  notes.push('Brilho simulado: '+val(scenario==='night'?'night_brightness':'day_brightness')+'%.');
  if(page===3&&on('filter_news'))notes.push('Filtro de manchetes policiais e violentas ativo.');
- notes.push(on('rotate_pages')?'Rotação: '+val('rotate_seconds')+' s; pausa em reuniões.':'Rotação manual.');
+ notes.push(on('rotate_pages')?'Rotação deste painel: '+val('rotate_page_'+page)+' s; pausa em reuniões.':'Rotação manual.');
  if(on('module_camera'))notes.push('Câmera: retorno após '+val('camera_seconds')+' s.');
  if(on('pixel_shift'))notes.push('Proteção contra retenção ativa.');
  if(on('animations'))notes.push('Transições suaves ativas.');
@@ -263,6 +315,10 @@ function render(){
 }
 by('resetLayout').onclick=()=>{field('module_order').value=defaultOrder.join(',');defaultOrder.forEach(m=>{field('right_'+m).value=defaultRight.includes(m)?'1':'0';field('size_'+m).value='100'});selected=null;render()};
 by('scenario').onchange=paint;
+const settingGroups=[...document.querySelectorAll('.settinggroup')],groupNav=by('groupnav'),search=by('settingSearch');let activeGroup=settingGroups[0]?.dataset.group;
+function filterSettings(){const q=search.value.trim().toLocaleLowerCase('pt-BR');settingGroups.forEach(g=>{let matched=0;g.querySelectorAll('.settingrow').forEach(r=>{const ok=!q||r.textContent.toLocaleLowerCase('pt-BR').includes(q);r.hidden=!ok;if(ok)matched++});g.hidden=q?matched===0:g.dataset.group!==activeGroup});groupNav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(!q&&b.textContent===activeGroup)))}
+settingGroups.forEach(g=>groupNav.append(button(g.dataset.group,()=>{activeGroup=g.dataset.group;search.value='';filterSettings()})));search.addEventListener('input',filterSettings);filterSettings();
+let saving=false;f.addEventListener('submit',e=>{if(saving){e.preventDefault();return}saving=true;by('saveState').textContent='Enviando configurações…';by('saveButton').disabled=true});window.addEventListener('pageshow',()=>{saving=false;by('saveButton').disabled=false;by('saveState').textContent='Pronto para salvar.'});
 const contextual={show_uv:0,show_air:0,show_sun:0,rain_alert:0,show_countdown:0,adaptive_layout:0,meeting_progress:0,agenda_tomorrow:0,module_world:1,module_notes:1,module_timer:1,module_network:2,module_wifi:2,module_rss:3,module_football:3,module_tasks:1,module_week:1,camera_mini:0,panel_1:1,panel_2:2,panel_3:3,filter_news:3};
 f.addEventListener('input',event=>{const k=event.target.name;if(!k)return;if(k in contextual){page=contextual[k];selected=null;if(k==='meeting_progress'||k==='adaptive_layout')by('scenario').value='meeting';if(k==='agenda_tomorrow')by('scenario').value='tomorrow';if(k==='rain_alert')by('scenario').value='rain';render()}else{if(k==='night_mode'||k==='rest_mode'||k==='night_brightness')by('scenario').value='night';if(k==='thermal_alert'||k==='thermal_threshold')by('scenario').value='hot';paint()}});render();
 """ }

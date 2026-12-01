@@ -93,6 +93,7 @@ class MainActivity : Activity() {
     private var saverClock:TextView?=null
     private var saverTick=0
     private var boundIp:String?=null
+    private var lastWifiSeen=0L
     private var dayKey=""
     private var alertOverlay:FrameLayout?=null
     private var alertKey=""
@@ -179,15 +180,16 @@ class MainActivity : Activity() {
         restartForecast();restartRotation()
     }
     override fun onPause() {
-        dismissBrief();dismissReminder();hideSaver();closeLocalConfig(); radarDialog?.dismiss(); radarDialog=null
+        dismissBrief();dismissReminder();hideSaver(); radarDialog?.dismiss(); radarDialog=null
         uiScope?.cancel(); uiScope = null;
         stopMini();closeMosaic();camera.stopSession(); forecastJob = null;rotationJob=null
         information.stop()
         controller.stop()
         super.onPause()
     }
+    override fun onStop(){closeLocalConfig();super.onStop()}
     override fun onDestroy() {
-        stopMini();closeMosaic();camera.dispose();pendingSnapshot?.recycle();pendingSnapshot=null;super.onDestroy()
+        closeLocalConfig();stopMini();closeMosaic();camera.dispose();pendingSnapshot?.recycle();pendingSnapshot=null;super.onDestroy()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus) enterImmersive();if(::dashboard.isInitialized && ::camera.isInitialized)syncMini() }
     @Deprecated("Legacy back handling for Android 8 compatibility")
@@ -720,40 +722,42 @@ class MainActivity : Activity() {
         val d=localDialog;localDialog=null;d?.dismiss()
     }
     private fun ensureLocalServer(){
-        if(uiScope==null || !localPassword.configured() || HealthMonitor.safeMode(this)){if(localServer!=null)closeLocalConfig();return}
+        if(!localPassword.configured() || HealthMonitor.safeMode(this)){if(localServer!=null)closeLocalConfig();return}
+        if(uiScope==null)return
         try{
             val cm=getSystemService(ConnectivityManager::class.java) ?: error("Rede indisponível")
-            val net=cm.activeNetwork ?: error("Wi-Fi indisponível")
-            check(cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true)
+            val net=(listOfNotNull(cm.activeNetwork)+cm.allNetworks.toList()).distinct().firstOrNull{cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true} ?: error("Wi-Fi indisponível")
             val ip=cm.getLinkProperties(net)?.linkAddresses?.map{it.address}?.firstOrNull{it is Inet4Address && it.isSiteLocalAddress} ?: error("Wi-Fi sem IPv4 local")
+            lastWifiSeen=android.os.SystemClock.elapsedRealtime()
             if(localServer?.isActive()==true && boundIp==ip.hostAddress)return
             closeLocalConfig()
             lateinit var server:LocalConfigServer
-            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}},notesStore,{runOnUiThread{refreshProductivity();syncReminder()}}){json->
+            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}},notesStore,{runOnUiThread{refreshProductivity();syncReminder()}}){json,complete->
                 if(!localPending.compareAndSet(false,true))false
                 else {
                     runOnUiThread{
-                        if(localServer!==server || !server.isActive()){localPending.set(false);return@runOnUiThread}
+                        if(localServer!==server || !server.isActive() || uiScope==null){localPending.set(false);complete("rejected");return@runOnUiThread}
                         val before=SettingsBackup.snapshot(prefs)
                         val changes=SettingsBackup.fields.filter{json.has(it.key) && json.get(it.key)!=before.opt(it.key)}
                             .map{it.label+": "+before.opt(it.key)+" → "+json.get(it.key)}.toMutableList()
-                        if(json.optString("module_order")!=before.optString("module_order"))changes.add("Nova ordem dos módulos")
+                        if(json.has("module_order") && json.optString("module_order")!=before.optString("module_order"))changes.add("Nova ordem dos módulos")
+                        var outcome="rejected"
                         val d=AlertDialog.Builder(this).setTitle("Aprovar configuração do PC?")
                             .setMessage(if(changes.isEmpty())"Nenhuma alteração identificada." else changes.joinToString("\n"))
                             .setPositiveButton("Aplicar"){_,_->
                                 if(localServer===server && server.isActive()){
-                                    try{check(SettingsBackup.apply(prefs,json));applySettings();Toast.makeText(this,"Configurações aplicadas",Toast.LENGTH_SHORT).show()}
-                                    catch(e:Exception){HealthMonitor.record(this,"Configuração local",e);Toast.makeText(this,"Falha ao aplicar",Toast.LENGTH_LONG).show()}
+                                    try{check(SettingsBackup.apply(prefs,json));applySettings();outcome="applied";Toast.makeText(this,"Configurações aplicadas",Toast.LENGTH_SHORT).show()}
+                                    catch(e:Exception){outcome="failed";HealthMonitor.record(this,"Configuração local",e);Toast.makeText(this,"Falha ao aplicar",Toast.LENGTH_LONG).show()}
                                 }
                             }.setNegativeButton("Rejeitar",null).create()
-                        d.setOnDismissListener{localPending.set(false);if(approvalDialog===d)approvalDialog=null}
+                        d.setOnDismissListener{localPending.set(false);complete(outcome);if(approvalDialog===d)approvalDialog=null}
                         approvalDialog=d;d.show()
                     }
                     true
                 }
             }
             localServer=server;boundIp=ip.hostAddress
-        }catch(e:Exception){if(localServer!=null)closeLocalConfig()}
+        }catch(e:Exception){if(localServer!=null && android.os.SystemClock.elapsedRealtime()-lastWifiSeen>20_000L)closeLocalConfig()}
     }
     private fun openLocalConfig(){
         ensureLocalServer()

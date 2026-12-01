@@ -24,6 +24,7 @@ object LocalConfigHttp {
         val request=line(input,check).trim().split(Regex("\\s+"))
         if(request.size!=3 || request[2] !in listOf("HTTP/1.0","HTTP/1.1"))bad("Solicitação HTTP incompatível.")
         val method=request[0];val path=request[1].substringBefore('?')
+        if(method !in listOf("GET","POST","HEAD") || !path.startsWith("/") || path.length>2048)bad("Método ou caminho HTTP inválido.")
         val headers=linkedMapOf<String,String>();var total=0
         while(true){
             val row=line(input,check)
@@ -40,7 +41,7 @@ object LocalConfigHttp {
         if(method!="POST")return Request(method,path,headers,emptyMap())
         if(headers["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)!="application/x-www-form-urlencoded")bad("Formato de formulário inválido. Reabra a página.")
         val length=headers["content-length"]?.toIntOrNull() ?: bad("Tamanho do formulário ausente.")
-        if(length !in 1..32768)bad("Tamanho do formulário inválido.")
+        if(length !in 1..65536)bad("Tamanho do formulário inválido.")
         val body=ByteArray(length);var offset=0
         while(offset<length){check();val n=input.read(body,offset,length-offset);if(n<0)bad("Envio incompleto.");offset+=n}
         val data=linkedMapOf<String,String>()
