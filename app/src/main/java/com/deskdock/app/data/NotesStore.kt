@@ -20,15 +20,14 @@ class NotesStore(private val context:Context) {
         check(p.edit().putString("notes",a.toString()).commit());schedule(notes)
     }
     fun put(id:String,text:String,due:Long,repeat:String,days:Int,sound:Boolean,visual:Boolean)=synchronized(lock){
-        require(text.trim().isNotEmpty() && text.trim().length<=500 && repeat in ReminderSchedule.repeats && days in 1..127 && (repeat=="once" || due>0))
+        ReminderSchedule.validate(text,repeat,days)
         val now=System.currentTimeMillis()
         val items=load().toMutableList();val i=items.indexOfFirst{it.id==id}
-        require(id.isEmpty() || i>=0)
+        if(id.isNotEmpty() && i<0)throw ReminderSchedule.Invalid("Este lembrete não existe mais. Atualize a lista.")
+        if(i<0 && items.size>=50)throw ReminderSchedule.Invalid("Limite de 50 lembretes atingido. Exclua um antes de adicionar.")
         val old=items.getOrNull(i)
-        require(due==0L || due>now || due==old?.due)
         val same=old!=null && old.due==due && old.repeat==repeat && old.days==days
-        var start=due
-        if(repeat=="days" && due>0 && !ReminderSchedule.matchesDay(due,days))start=ReminderSchedule.next(due,due,repeat,days,0) ?: error("Dias inválidos")
+        val start=if(same)due else ReminderSchedule.first(due,now,repeat,days)
         val anchor=if(same)old?.anchor ?: 0 else if(due>0)Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).dayOfMonth else 0
         val note=QuickNote(old?.id ?: UUID.randomUUID().toString(),text.trim(),start,if(same)old?.notified==true else false,repeat,days,sound,visual,if(same && visual)old?.pendingAt ?: 0 else 0,if(same && visual)old?.snoozeUntil ?: 0 else 0,anchor)
         if(i>=0)items[i]=note else items.add(note)
