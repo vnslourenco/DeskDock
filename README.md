@@ -65,3 +65,10 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Última imagem por timestamp; animação de até 30 minutos relativos à imagem mais recente, até quatro quadros, começando pelo último.
 - Horário, idade e aviso de fonte atrasada; falha de consulta distingue mapa anterior.
 - Sem polling automático enquanto aberto.
+
+
+### 3.9.8
+- Radar atual continua RainViewer. Previsão +1h consulta LibreWXR e utiliza exclusivamente quadros futuros de radar.nowcast (até seis, com horário e horizonte exibidos).
+- Sem polling. Se a previsão falhar ou não houver horários futuros, mostra indisponibilidade, nunca substitui por histórico. Fontes e caráter experimental identificados na tela.
+- LibreWXR público: uso pessoal, melhor esforço, sem SLA. Dados via LibreWXR / NOAA RRQPE / ECMWF IFS / WRF-SMN, conforme região e disponibilidade. https://librewxr.net/terms.html
+- Testes unitários e teste de conectividade de catálogo e tile PNG na região de Pirituba pelo CI. Falha externa não impede build; observar resultado antes de afirmar disponibilidade.
