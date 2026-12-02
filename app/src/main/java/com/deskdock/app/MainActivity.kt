@@ -441,12 +441,15 @@ class MainActivity : Activity() {
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
         body.addView(credit,LinearLayout.LayoutParams(-1,-2))
         dialog.setContentView(body)
-        var job:Job?=null;var animation:Job?=null;var frames:List<RadarRepository.Frame> = emptyList();var zoom=RadarViewport.LOCAL;var generation=0;var animated=false;var cursor=0
+        var job:Job?=null;var animation:Job?=null;var frames:List<RadarRepository.Frame> = emptyList();var zoom=RadarViewport.LOCAL;var generation=0;var animated=false;var cursor=0;var displayedZoom=zoom;var loadedAnimation=false;var failed=false
         fun showFrame(){
             val frame=frames.getOrNull(cursor) ?: return
             image.setImageBitmap(frame.bitmap)
             val stamp=Instant.ofEpochMilli(frame.time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-            caption.text=(if(zoom==RadarViewport.LOCAL)"Pirituba" else "Grande SP")+" · "+stamp+" · "+(cursor+1)+"/"+frames.size+" · observado"
+            val age=com.deskdock.app.util.RadarFreshness.ageMinutes(frame.time,System.currentTimeMillis())
+            val stale=com.deskdock.app.util.RadarFreshness.ageMinutes(frames.last().time,System.currentTimeMillis())>=com.deskdock.app.util.RadarFreshness.STALE_MINUTES
+            caption.setTextColor(if(stale || failed)Color.rgb(244,195,118) else Color.WHITE)
+            caption.text=(if(displayedZoom==RadarViewport.LOCAL)"Pirituba" else "Grande SP")+" · "+stamp+" · há "+age+" min"+(if(animated)" · "+(cursor+1)+"/"+frames.size else " · última disponível")+(if(stale)" · fonte atrasada" else "")+(if(failed)" · falha na consulta" else "")
         }
         fun play(){
             animation?.cancel();animation=null
@@ -455,7 +458,9 @@ class MainActivity : Activity() {
         fun fetch(){
             if(image.width<=0 || image.height<=0)return
             val request=++generation;val requestedZoom=zoom;val aspect=image.width.toDouble()/image.height
-            job?.cancel();animation?.cancel();caption.text="Radar · carregando…"
+            job?.cancel();animation?.cancel();failed=false
+            if(displayedZoom!=requestedZoom){image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=emptyList();loadedAnimation=false}
+            caption.setTextColor(Color.WHITE);caption.text=if(frames.isEmpty())"Radar · buscando imagem mais recente…" else "Radar · consultando fonte… (imagem anterior)"
             val wantsAnimation=animated
             job=scope.launch{
                 var fresh:List<RadarRepository.Frame> = emptyList()
@@ -463,8 +468,8 @@ class MainActivity : Activity() {
                     val loaded=withContext(Dispatchers.IO){val value=RadarRepository(applicationContext).frames(requestedZoom,aspect,wantsAnimation);fresh=value;value}
                     if(!dialog.isShowing || request!=generation)return@launch
                     image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=loaded;fresh=emptyList()
-                    cursor=if(animated)0 else frames.lastIndex;showFrame();play()
-                }catch(e:CancellationException){throw e}catch(e:Exception){if(request==generation){HealthMonitor.record(this@MainActivity,"Radar",e);caption.text=if(frames.isEmpty())"Radar indisponível" else "Falha ao atualizar · mapa anterior"}}
+                    displayedZoom=requestedZoom;loadedAnimation=wantsAnimation;cursor=frames.lastIndex;showFrame();play()
+                }catch(e:CancellationException){throw e}catch(e:Exception){if(request==generation){HealthMonitor.record(this@MainActivity,"Radar",e);failed=true;caption.setTextColor(Color.rgb(244,195,118));if(frames.isEmpty())caption.text="Radar indisponível · tente Atualizar" else {cursor=frames.lastIndex;showFrame()}}}
                 finally{fresh.forEach{it.bitmap.recycle()}}
             }
         }
@@ -473,7 +478,7 @@ class MainActivity : Activity() {
         }
         control("Pirituba"){zoom=RadarViewport.LOCAL;fetch()}
         control("Grande SP"){zoom=RadarViewport.REGION;fetch()}
-        control("Animar / pausar"){animated=!animated;if(animated && frames.size<=1)fetch() else play()}
+        control("Animar / pausar"){animated=!animated;animation?.cancel();if(job?.isActive==true || (animated && !loadedAnimation) || frames.isEmpty())fetch() else {cursor=frames.lastIndex;showFrame();play()}}
         control("Atualizar"){fetch()}
         control("Fechar"){dialog.dismiss()}
         dialog.setOnDismissListener{generation++;job?.cancel();animation?.cancel();image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=emptyList();if(radarDialog===dialog)radarDialog=null;dashboard.post{syncMini()}}
@@ -484,7 +489,7 @@ class MainActivity : Activity() {
             setLayout(-1,-1)
             decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
-        image.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->if(r-l>0 && b-t>0 && (r-l!=or-ol || b-t!=ob-ot))fetch()}
+        image.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->if(r-l>0 && b-t>0 && job==null && frames.isEmpty())fetch()}
         image.post{if(job==null && dialog.isShowing)fetch()}
     }
     private fun checkAlerts(s:DashboardState) {

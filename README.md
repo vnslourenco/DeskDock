@@ -58,3 +58,10 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Categoria do lembrete configurável no celular e na interface web; lembretes anteriores mantêm categoria Geral.
 - Textos longos com rolagem interna; animação de entrada respeita a preferência existente.
 - Assinatura permanente obrigatória e dados anteriores preservados nas atualizações compatíveis.
+
+
+### 3.9.7
+- Radar consulta metadados sem cache ao abrir ou atualizar manualmente; mantém cache dos tiles por URL.
+- Última imagem por timestamp; animação de até 30 minutos relativos à imagem mais recente, até quatro quadros, começando pelo último.
+- Horário, idade e aviso de fonte atrasada; falha de consulta distingue mapa anterior.
+- Sem polling automático enquanto aberto.
