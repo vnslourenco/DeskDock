@@ -436,7 +436,7 @@ class MainActivity : Activity() {
         val caption=TextView(this).apply{setTextColor(Color.WHITE);textSize=12f;gravity=Gravity.CENTER_VERTICAL;text="Radar · carregando…";maxLines=2}
         toolbar.addView(caption,LinearLayout.LayoutParams(0,-2,1f))
         val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setBackgroundColor(Color.BLACK);contentDescription="Mapa de chuva de Pirituba ou Grande São Paulo"}
-        val credit=TextView(this).apply{setTextColor(Color.LTGRAY);textSize=10f;text="Weather data by RainViewer · © OpenStreetMap contributors";gravity=Gravity.CENTER;setPadding(4,3,4,3);setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
+        val credit=TextView(this).apply{setTextColor(Color.LTGRAY);textSize=10f;text="RainViewer · © OpenStreetMap contributors";gravity=Gravity.CENTER;setPadding(4,3,4,3);setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
         body.addView(toolbar,LinearLayout.LayoutParams(-1,-2))
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
         body.addView(credit,LinearLayout.LayoutParams(-1,-2))
@@ -447,20 +447,27 @@ class MainActivity : Activity() {
             image.setImageBitmap(frame.bitmap)
             val stamp=Instant.ofEpochMilli(frame.time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
             val age=com.deskdock.app.util.RadarFreshness.ageMinutes(frame.time,System.currentTimeMillis())
-            val stale=com.deskdock.app.util.RadarFreshness.ageMinutes(frames.last().time,System.currentTimeMillis())>=com.deskdock.app.util.RadarFreshness.STALE_MINUTES
+            val now=System.currentTimeMillis()
+            val future=loadedAnimation
+            val stale=if(future)frame.time<=now else age>=com.deskdock.app.util.RadarFreshness.STALE_MINUTES
+            val offset=((frame.time-now+59_999L)/60_000L).coerceAtLeast(0L)
             caption.setTextColor(if(stale || failed)Color.rgb(244,195,118) else Color.WHITE)
-            caption.text=(if(displayedZoom==RadarViewport.LOCAL)"Pirituba" else "Grande SP")+" · "+stamp+" · há "+age+" min"+(if(animated)" · "+(cursor+1)+"/"+frames.size else " · última disponível")+(if(stale)" · fonte atrasada" else "")+(if(failed)" · falha na consulta" else "")
+            caption.text=(if(displayedZoom==RadarViewport.LOCAL)"Pirituba" else "Grande SP")+" · "+stamp+
+                (if(future) " · "+(if(stale)"previsão expirada" else "+$offset min")+" · "+(cursor+1)+"/"+frames.size else " · há "+age+" min · observado")+
+                (if(stale && !future)" · fonte atrasada" else "")+(if(failed)" · falha na consulta" else "")
+            credit.text=if(future)"Previsão experimental: LibreWXR · NOAA RRQPE / ECMWF / WRF-SMN · © OpenStreetMap" else "RainViewer · © OpenStreetMap contributors"
+            credit.setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(if(future)"https://librewxr.net/" else "https://www.rainviewer.com/")))}}
         }
         fun play(){
             animation?.cancel();animation=null
-            if(animated && frames.size>1)animation=scope.launch{while(isActive){showFrame();delay(if(cursor==frames.lastIndex)1200L else 650L);cursor=(cursor+1)%frames.size}}
+            if(animated && loadedAnimation && frames.size>1)animation=scope.launch{while(isActive){val valid=frames.indices.filter{frames[it].time>System.currentTimeMillis()};if(valid.isEmpty()){caption.text="Previsão expirada · toque em Atualizar";caption.setTextColor(Color.rgb(244,195,118));break};if(cursor !in valid)cursor=valid.first();showFrame();delay(if(cursor==valid.last())1200L else 850L);cursor=valid[(valid.indexOf(cursor)+1)%valid.size]}}
         }
         fun fetch(){
             if(image.width<=0 || image.height<=0)return
             val request=++generation;val requestedZoom=zoom;val aspect=image.width.toDouble()/image.height
             job?.cancel();animation?.cancel();failed=false
-            if(displayedZoom!=requestedZoom){image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=emptyList();loadedAnimation=false}
-            caption.setTextColor(Color.WHITE);caption.text=if(frames.isEmpty())"Radar · buscando imagem mais recente…" else "Radar · consultando fonte… (imagem anterior)"
+            if(displayedZoom!=requestedZoom || loadedAnimation!=animated){image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=emptyList();loadedAnimation=false}
+            caption.setTextColor(Color.WHITE);caption.text=if(animated)"Buscando previsão dos próximos 60 min…" else "Radar · buscando imagem mais recente…"
             val wantsAnimation=animated
             job=scope.launch{
                 var fresh:List<RadarRepository.Frame> = emptyList()
@@ -468,8 +475,8 @@ class MainActivity : Activity() {
                     val loaded=withContext(Dispatchers.IO){val value=RadarRepository(applicationContext).frames(requestedZoom,aspect,wantsAnimation);fresh=value;value}
                     if(!dialog.isShowing || request!=generation)return@launch
                     image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=loaded;fresh=emptyList()
-                    displayedZoom=requestedZoom;loadedAnimation=wantsAnimation;cursor=frames.lastIndex;showFrame();play()
-                }catch(e:CancellationException){throw e}catch(e:Exception){if(request==generation){HealthMonitor.record(this@MainActivity,"Radar",e);failed=true;caption.setTextColor(Color.rgb(244,195,118));if(frames.isEmpty())caption.text="Radar indisponível · tente Atualizar" else {cursor=frames.lastIndex;showFrame()}}}
+                    displayedZoom=requestedZoom;loadedAnimation=wantsAnimation;cursor=if(wantsAnimation)0 else frames.lastIndex;showFrame();play()
+                }catch(e:CancellationException){throw e}catch(e:Exception){if(request==generation){HealthMonitor.record(this@MainActivity,"Radar",e);failed=true;caption.setTextColor(Color.rgb(244,195,118));if(frames.isEmpty()){caption.text=if(wantsAnimation)"Previsão futura indisponível · tente Atualizar ou Radar atual" else "Radar indisponível · tente Atualizar";credit.text=if(wantsAnimation)"LibreWXR · previsão experimental" else "RainViewer · © OpenStreetMap contributors"} else {cursor=if(wantsAnimation)0 else frames.lastIndex;showFrame()}}}
                 finally{fresh.forEach{it.bitmap.recycle()}}
             }
         }
@@ -478,7 +485,8 @@ class MainActivity : Activity() {
         }
         control("Pirituba"){zoom=RadarViewport.LOCAL;fetch()}
         control("Grande SP"){zoom=RadarViewport.REGION;fetch()}
-        control("Animar / pausar"){animated=!animated;animation?.cancel();if(job?.isActive==true || (animated && !loadedAnimation) || frames.isEmpty())fetch() else {cursor=frames.lastIndex;showFrame();play()}}
+        control("Radar atual"){animated=false;fetch()}
+        control("Previsão +1h"){animated=true;fetch()}
         control("Atualizar"){fetch()}
         control("Fechar"){dialog.dismiss()}
         dialog.setOnDismissListener{generation++;job?.cancel();animation?.cancel();image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=emptyList();if(radarDialog===dialog)radarDialog=null;dashboard.post{syncMini()}}
