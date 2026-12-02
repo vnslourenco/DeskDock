@@ -15,7 +15,7 @@ class RadarRepository(private val context:Context) {
     private fun connection(url:String,metadata:Boolean=false):HttpURLConnection=(URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout=8000;readTimeout=8000;useCaches=!metadata
         if(metadata){setRequestProperty("Cache-Control","no-cache, no-store, max-age=0");setRequestProperty("Pragma","no-cache")}
-        setRequestProperty("User-Agent","DeskDock/3.9.7 (https://github.com/vnslourenco/DeskDock)")
+        setRequestProperty("User-Agent","DeskDock/3.9.8 (https://github.com/vnslourenco/DeskDock)")
     }
     private fun json(url:String):JSONObject {
         val c=connection(url,true)
@@ -26,15 +26,17 @@ class RadarRepository(private val context:Context) {
         return try{check(c.responseCode in 200..299);c.inputStream.use{BitmapFactory.decodeStream(it) ?: error("Tile inválido")}}finally{c.disconnect()}
     }
     fun latest(zoom:Int,aspect:Double=2.0):Frame=frames(zoom,aspect,false).single()
-    fun frames(zoom:Int,aspect:Double=2.0,animate:Boolean=true):List<Frame> {
+    fun frames(zoom:Int,aspect:Double=2.0,forecast:Boolean=true):List<Frame> {
         runCatching { if(HttpResponseCache.getInstalled()==null) HttpResponseCache.install(File(context.cacheDir,"radar_http"),16L*1024*1024) }
-        val data=json("https://api.rainviewer.com/public/weather-maps.json")
-        val frames=data.getJSONObject("radar").getJSONArray("past")
-        check(frames.length()>0)
+        val data=json(if(forecast)"https://api.librewxr.net/public/weather-maps.json" else "https://api.rainviewer.com/public/weather-maps.json")
+        val frames=data.getJSONObject("radar").optJSONArray(if(forecast)"nowcast" else "past") ?: error("Fonte sem imagens disponíveis")
         val byTime=(0 until frames.length()).map{frames.getJSONObject(it)}.associateBy{it.getLong("time")}
-        val selected=RadarFreshness.select(byTime.keys.toList(),animate,System.currentTimeMillis()/1000L).map{byTime.getValue(it)}
-        check(selected.isNotEmpty()){"Nenhuma imagem observada válida"}
-        val host=data.getString("host");check(URL(host).protocol=="https" && URL(host).host=="tilecache.rainviewer.com")
+        val now=System.currentTimeMillis()/1000L
+        val times=if(forecast)RadarFreshness.future(byTime.keys.toList(),now) else RadarFreshness.select(byTime.keys.toList(),false,now)
+        val selected=times.map{byTime.getValue(it)}
+        check(selected.isNotEmpty()){if(forecast)"Nenhuma previsão futura disponível" else "Nenhuma imagem observada válida"}
+        val host=data.getString("host").trimEnd('/')
+        check(host==(if(forecast)"https://api.librewxr.net" else "https://tilecache.rainviewer.com"))
         
         val view=RadarViewport.view(zoom,aspect)
         val out=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
@@ -56,10 +58,10 @@ class RadarRepository(private val context:Context) {
         try{
             layer(zoom,false)
             selected.forEach{frame->
-                val path=frame.getString("path");check(path.startsWith("/") && !path.startsWith("//"))
+                val path=frame.getString("path");check(path.startsWith("/") && !path.startsWith("//") && !path.contains("..") && !path.contains("?") && !path.contains("#"))
                 val bitmap=out.copy(Bitmap.Config.ARGB_8888,true) ?: error("Memória insuficiente")
                 try{
-                    val target=Canvas(bitmap);layer(minOf(zoom,RadarViewport.MAX_RADAR),true,path,target)
+                    val target=Canvas(bitmap);layer(minOf(zoom,if(forecast)9 else RadarViewport.MAX_RADAR),true,path,target)
                     paint.color=Color.WHITE;target.drawCircle(view.width/2f,view.height/2f,8f,paint)
                     paint.color=Color.rgb(32,100,200);target.drawCircle(view.width/2f,view.height/2f,5f,paint)
                     result.add(Frame(bitmap,frame.getLong("time")*1000))
