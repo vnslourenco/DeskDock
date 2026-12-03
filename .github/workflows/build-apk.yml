@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - 'deskdock-*'
     paths-ignore:
       - .github/LATEST_RUN_ID
 
@@ -13,20 +13,15 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Publish run id
-        shell: bash
-        run: |
-          echo "${{ github.run_id }}" > .github/LATEST_RUN_ID
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/LATEST_RUN_ID
-          git commit -m "Update latest build run id" || true
-          git push || true
+      - name: Probe public LibreWXR nowcast for Pirituba
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python3 scripts/probe-nowcast.py
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -36,59 +31,75 @@ jobs:
 
       - name: Setup Android
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install Android SDK
         shell: bash
-        run: yes | sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-
-      - name: Apply runtime behavior and version
-        shell: bash
-        run: |
-          python3 <<'PY'
-          from pathlib import Path
-          import re
-
-          p = Path('app/src/main/java/com/deskdock/app/MainActivity.kt')
-          s = p.read_text()
-          s = re.sub(r'\s*handler\.postDelayed\(forecastSwitch, prefs\.getInt\("hourly_seconds",60\)\.coerceIn\(10,300\)\*1000L\)', '', s)
-          s = re.sub(r'private fun positionCameraOverlay\(\)\{.*?\n    \}', 'private fun positionCameraOverlay(){\n        if(root.width<=0||root.height<=0)return\n        cameraFrame.layoutParams=FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT).apply{leftMargin=0;topMargin=0}\n        cameraFrame.requestLayout()\n    }', s, count=1, flags=re.S)
-          s = s.replace('handler.postDelayed(cameraAutoOff,prefs.getInt("camera_seconds",30).coerceIn(10,300)*1000L)', 'handler.postDelayed(cameraAutoOff,30_000L)')
-          s = s.replace('cameraFrame.visibility=View.VISIBLE;cameraFrame.alpha=0f;cameraFrame.animate().alpha(1f).setDuration(250).start()', 'cameraFrame.visibility=View.VISIBLE;cameraFrame.alpha=1f;positionCameraOverlay()')
-          s = s.replace('cameraFrame.animate().alpha(0f).setDuration(180).withEndAction{showCameraIdle()}.start()', 'showCameraIdle()')
-
-          marker = '    private val cameraAutoOff = Runnable { if (cameraActive) stopCamera(true) }'
-          calendar_runnable = '    private val calendarRefresh = object : Runnable {\n        override fun run() {\n            refreshCalendar()\n            handler.postDelayed(this, 60_000L)\n        }\n    }\n'
-          if 'private val calendarRefresh = object : Runnable' not in s:
-              if marker not in s:
-                  raise SystemExit('cameraAutoOff marker not found')
-              s = s.replace(marker, marker + '\n' + calendar_runnable, 1)
-
-          start_marker = '        handler.post(refresh)'
-          if 'handler.post(calendarRefresh)' not in s:
-              if start_marker not in s:
-                  raise SystemExit('refresh start marker not found')
-              s = s.replace(start_marker, start_marker + '\n        handler.post(calendarRefresh)', 1)
-
-          p.write_text(s)
-
-          g = Path('app/build.gradle.kts')
-          t = g.read_text()
-          t = re.sub(r'versionCode\s*=\s*\d+', 'versionCode = 34', t)
-          t = re.sub(r'versionName\s*=\s*"[^"]+"', 'versionName = "2.3.7"', t)
-          g.write_text(t)
-          PY
+          cache-read-only: false
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
 
+      - name: Sign with required permanent key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.DESKDOCK_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.DESKDOCK_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DESKDOCK_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.DESKDOCK_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASS" || -z "$KEY_ALIAS" || -z "$KEY_PASS" ]]; then
+            echo "::error::Permanent signing secrets missing. Refusing to produce an incompatible APK."
+            exit 1
+          fi
+          umask 077
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEY_FILE"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$KEY_FILE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "$APK.signed" "$APK"
+          mv "$APK.signed" "$APK"
+          EXPECTED=702f8e0494a41574bb49667bf6d81a068a1718b08912bb98c33dfd4d6e9496c1
+          ACTUAL=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::Permanent certificate fingerprint mismatch. Refusing incompatible APK."
+            exit 1
+          fi
+          echo "Permanent DeskDock certificate verified."
+      - name: Verify APK
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | head -n 12
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DeskDock-2.3.7
+          name: DeskDock-${{ github.ref_name }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release (atualização pelo app)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG já existe; nada publicado."
+            exit 0
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "DeskDock-$VERSION.apk"
+          gh release create "$TAG" "DeskDock-$VERSION.apk" --target "$GITHUB_SHA" --latest \
+            --title "DeskDock $VERSION" \
+            --notes "APK assinado com o certificado permanente. No celular: Ajustes → Backup e atualização → Verificar atualização. Alternativa: adb install -r DeskDock-$VERSION.apk."

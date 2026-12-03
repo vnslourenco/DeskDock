@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:name=".data.DeskDockApplication"
@@ -25,6 +27,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.DeskDock">
 
+        <service android:name=".data.LocalServerService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Servidor HTTP local na rede Wi-Fi privada para configurar o painel pelo navegador do computador" />
+        </service>
         <provider android:name=".data.UpdateProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true" />
         <receiver android:name=".data.DockAlarmReceiver" android:exported="false">
             <intent-filter>

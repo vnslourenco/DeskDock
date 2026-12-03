@@ -94,6 +94,7 @@ class DockAlarmReceiver:BroadcastReceiver() {
                 val p=DockAutomation.prefs(context);val s=DockSettings.read(p)
                 DockAutomation.scheduleWake(context)
                 NotesStore(context).deliverDue()
+                if(intent.action==Intent.ACTION_BOOT_COMPLETED || intent.action==Intent.ACTION_MY_PACKAGE_REPLACED) LocalServerService.start(context)
                 val end=p.getLong("timer_end",0)
                 if(end>System.currentTimeMillis()) DockAutomation.scheduleTimer(context,end) else DockAutomation.finishTimer(context)
                 if(intent.action==Intent.ACTION_BOOT_COMPLETED && s.boot && !HealthMonitor.safeMode(context) && (!s.sleep || s.working(ZonedDateTime.now()))) DockAutomation.openOrNotify(context,"DeskDock iniciado")

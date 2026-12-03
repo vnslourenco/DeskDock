@@ -32,7 +32,7 @@ class UpdateRepository(private val c:Context){
             val name="DeskDock-"+tag.removePrefix("v")+".apk"
             for(i in 0 until assets.length()){
                 val a=assets.getJSONObject(i);val url=a.optString("browser_download_url");val size=a.optLong("size")
-                if(a.optString("name")==name && url.startsWith("https://github.com/vnslourenco/DeskDock/releases/download/") && size in 1L..50_000_000L)return Release(tag,url,size)
+                if(a.optString("name")==name && url.startsWith("https://github.com/vnslourenco/DeskDock/releases/download/") && size in 1L..200_000_000L)return Release(tag,url,size)
             }
             return null
         }finally{conn.disconnect()}
@@ -53,7 +53,7 @@ class UpdateRepository(private val c:Context){
             val active=conn ?: error("Redirecionamento inválido")
             check(active.responseCode==200)
             var total=0L
-            active.inputStream.use{input->tmp.outputStream().use{out->val buf=ByteArray(32768);while(true){val n=input.read(buf);if(n<0)break;total+=n;check(total<=release.size && total<=50_000_000);out.write(buf,0,n)}}}
+            active.inputStream.use{input->tmp.outputStream().use{out->val buf=ByteArray(32768);while(true){val n=input.read(buf);if(n<0)break;total+=n;check(total<=release.size && total<=200_000_000);out.write(buf,0,n)}}}
             check(total==release.size)
             val pm=c.packageManager
             val flag=if(Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES

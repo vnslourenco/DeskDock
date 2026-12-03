@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import com.deskdock.app.data.DockSettings
+import com.deskdock.app.R
 import com.deskdock.app.model.*
 import com.deskdock.app.util.Agenda
 import com.deskdock.app.util.WeatherCode
@@ -79,6 +80,8 @@ class DockView(context: Context) : FrameLayout(context) {
     private val right = column()
     private val leftScroll = scroll(left)
     private val rightScroll = scroll(right)
+    private val center = column()
+    private val centerScroll = scroll(center)
     private val restScreen = column()
     private var lastState: DashboardState? = null
     private var lastSettings: DockSettings? = null
@@ -92,11 +95,17 @@ class DockView(context: Context) : FrameLayout(context) {
     private var layoutSignature: PlacementSignature? = null
     private data class PlacementSignature(val order: List<DockModule>, val right: Set<DockModule>, val enabled:Set<DockModule>, val mode: DashboardMode)
     private var foreground = Color.rgb(236,239,244)
-    private var muted = Color.rgb(153,164,180)
-    private var panel = Color.rgb(16,22,30)
-    private var accent = Color.rgb(148,180,220)
-    private val compact get() = resources.configuration.screenHeightDp < 410
-    private val scale get() = if (compact) 0.83f else 1f
+    private var muted = Color.rgb(154,166,180)
+    private var labelColor = Color.rgb(135,147,162)
+    private var panel = Color.rgb(14,19,26)
+    private var stroke = Color.rgb(28,36,48)
+    private var accent = Color.rgb(141,180,232)
+    private val amber = Color.rgb(233,184,114)
+    private val coral = Color.rgb(240,147,124)
+    private val track = Color.rgb(28,37,50)
+    // 3.11: o layout é dimensionado para ~393 dp de altura (Poco F1 em paisagem); só telas menores reduzem o texto.
+    private val compact get() = resources.configuration.screenHeightDp < 340
+    private val scale get() = if (compact) 0.88f else 1f
     private fun dp(v: Int) = (v * resources.displayMetrics.density + .5f).toInt()
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private fun row() = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -104,7 +113,8 @@ class DockView(context: Context) : FrameLayout(context) {
         isFillViewport = false; isVerticalScrollBarEnabled = true; isScrollbarFadingEnabled=false
         addView(child, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    private fun color(value: Int, radius: Int = 12) = GradientDrawable().apply { setColor(value); cornerRadius = dp(radius).toFloat() }
+    private fun color(value: Int, radius: Int = 12, line: Int? = null) = GradientDrawable().apply { setColor(value); cornerRadius = dp(radius).toFloat(); if (line != null) setStroke(dp(1), line) }
+    private fun TextView.font(family: String): TextView = apply { typeface = Typeface.create(family, Typeface.NORMAL) }
     private fun label(value: String, size: Float, col: Int = foreground, bold: Boolean = false) = TextView(context).apply {
         text = value; textSize = size * scale * moduleScale; setTextColor(col)
         typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
@@ -122,23 +132,41 @@ class DockView(context: Context) : FrameLayout(context) {
         val actions=row();listOf(200,300,500).forEach{ml->weighted(actions,action("+$ml"){onWaterAdd?.invoke(ml)},1f,3)};add(c,actions,6)
         add(c,action("Histórico / outro volume"){onWaterHistory?.invoke()},5)
     }
-    private fun heading(value: String) = label(value, 13f, accent, true).apply { letterSpacing = .10f }
+    private fun heading(value: String) = label(value, 10f, labelColor, true).apply { letterSpacing = .08f }
     private fun card(parent: LinearLayout, tint: Int = panel): LinearLayout = column().apply {
-        background = color(tint); setPadding(dp(12),dp(9),dp(12),dp(9)); add(parent,this,8)
+        background = color(tint,12,stroke); setPadding(dp(12),dp(10),dp(12),dp(10)); add(parent,this,if (parent.childCount == 0) 0 else 8)
     }
     private fun action(value: String, click: () -> Unit) = label(value, 14f, foreground, true).apply {
         gravity = Gravity.CENTER; minHeight = dp(40); setPadding(dp(11),dp(4),dp(11),dp(4))
-        background = color(panel, 9); isClickable = true; isFocusable = true; setOnClickListener { click() }
+        background = color(panel, 9, stroke); isClickable = true; isFocusable = true; setOnClickListener { click() }
+    }
+    private fun icon(res: Int, size: Int, tint: Int? = null) = ImageView(context).apply {
+        setImageResource(res); if (tint != null) imageTintList = ColorStateList.valueOf(tint)
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private fun iconButton(res: Int, description: String, click: () -> Unit) = FrameLayout(context).apply {
+        background = color(panel, 9, stroke); contentDescription = description; isClickable = true; isFocusable = true; setOnClickListener { click() }
+        addView(icon(res, 17, Color.rgb(201,210,221)), FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER))
+    }
+    private fun bar(percent: Int, fill: Int, height: Int): LinearLayout = row().apply {
+        background = color(track, height); val p = percent.coerceIn(0, 100)
+        if (p > 0) addView(View(context).apply { background = color(fill, height) }, LinearLayout.LayoutParams(0, dp(height), p.toFloat()))
+        if (p < 100) addView(View(context), LinearLayout.LayoutParams(0, dp(height), (100 - p).toFloat()))
+    }
+    private fun dot(c: Int, size: Int = 7) = View(context).apply {
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginEnd = dp(6) }
     }
     init {
-        setBackgroundColor(Color.BLACK)
-        shell.setPadding(dp(14),dp(7),dp(14),dp(8))
+        setBackgroundColor(Color.rgb(5,7,10))
+        shell.setPadding(dp(12),dp(8),dp(12),dp(10))
         addView(shell, LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         shell.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
         shell.addView(navigation,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
-        shell.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,0,1f).apply { topMargin = dp(5) })
+        shell.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,0,1f).apply { topMargin = dp(8) })
         body.gravity = Gravity.TOP
-        body.addView(leftScroll, LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1f).apply { marginEnd = dp(15) })
+        body.addView(leftScroll, LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1f).apply { marginEnd = dp(10) })
+        body.addView(centerScroll, LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1.22f).apply { marginEnd = dp(10) })
         body.addView(rightScroll, LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1.06f))
         body.addView(cameraPreviewHost,LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,.75f).apply{marginStart=dp(7)})
         restScreen.gravity = Gravity.CENTER
@@ -164,12 +192,13 @@ class DockView(context: Context) : FrameLayout(context) {
         val working = prefs.working(time)
         val night = prefs.night && !working
         foreground = if (night) Color.rgb(175,181,190) else Color.rgb(236,239,244)
-        muted = if (night) Color.rgb(119,128,139) else Color.rgb(154,166,180)
-        panel = if (night) Color.rgb(10,13,17) else Color.rgb(16,22,30)
-        if (!night) panel = when(prefs.theme) { 1 -> Color.rgb(21,21,23); 2 -> Color.rgb(12,15,20); else -> panel }
+        muted = if (night) Color.rgb(125,134,146) else Color.rgb(154,166,180)
+        labelColor = if (night) Color.rgb(112,121,133) else Color.rgb(135,147,162)
+        panel = if (night) Color.rgb(9,12,16) else when(prefs.theme) { 1 -> Color.rgb(20,20,22); 2 -> Color.rgb(11,14,19); else -> Color.rgb(14,19,26) }
+        stroke = if (night) Color.rgb(20,26,34) else when(prefs.theme) { 1 -> Color.rgb(36,36,40); 2 -> Color.rgb(24,30,40); else -> Color.rgb(28,36,48) }
         accent = when (prefs.accent) {
             1 -> Color.rgb(118,176,247); 2 -> Color.rgb(229,179,113); 3 -> Color.rgb(193,169,247)
-            4 -> Color.rgb(238,152,157); 5 -> Color.rgb(224,229,235); else -> Color.rgb(148,180,220)
+            4 -> Color.rgb(238,152,157); 5 -> Color.rgb(224,229,235); else -> Color.rgb(141,180,232)
         }
         val validDate = s.agendaDate == time.toLocalDate().toString()
         val current = if(validDate) s else s.copy(events = emptyList(), tomorrowEvents = emptyList())
@@ -186,7 +215,9 @@ class DockView(context: Context) : FrameLayout(context) {
         val page=if(requestedPage !in pages)0 else requestedPage
         val pageChanged=shownPage!=page
         shownPage=page
-        val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
+        // 3.12: no painel principal em três colunas, o dólar vai para o cabeçalho e libera a coluna do clima.
+        val fxInHeader = page == 0 && DockModule.AGENDA in shown && DockModule.FX in shown
+        val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || (fxInHeader && (lastState?.exchange != s.exchange || lastState?.exchangeStatus?.error != s.exchangeStatus.error)) || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
         lastState = s; lastSettings = prefs
         if (prefs.rest && !working) {
             shell.visibility = GONE; cameraPreviewHost.visibility=GONE; restScreen.visibility = VISIBLE
@@ -201,63 +232,102 @@ class DockView(context: Context) : FrameLayout(context) {
         restScreen.visibility = GONE; shell.visibility = VISIBLE
         cameraPreviewHost.visibility=if(page==0 && prefs.camera && prefs.cameraMini)VISIBLE else GONE
         if (rebuildHeader || header.childCount == 0) {
-            header.removeAllViews()
-            val brand = column()
-            add(brand, label("DESKDOCK",14f,accent,true).apply { letterSpacing = .16f })
-            val hot=energy.stage>=2 || (prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold)
-            add(brand,label(if(hot) "Atenção: bateria quente" else ProductivityLogic.names[page]+if(working) "" else " · descanso",11f,if(hot) Color.rgb(245,151,122) else muted),3)
-            brand.setOnClickListener{onPageRequested?.invoke()}
-            weighted(header,brand,1f)
+            header.removeAllViews(); navigation.removeAllViews(); navigation.visibility = GONE
+            header.minimumHeight = dp(40)
+            val brand = row().apply { isClickable = true; contentDescription = "Selecionar painel"; setOnClickListener { onPageRequested?.invoke() } }
+            brand.addView(icon(R.drawable.ic_dd_monitor, 18, accent))
+            brand.addView(label("DeskDock", 13f, foreground).font("sans-serif-medium").apply { letterSpacing = .04f; setPadding(dp(7),0,dp(12),0) })
+            header.addView(brand, LinearLayout.LayoutParams(-2,-2))
+            if (pages.size > 1) {
+                val tabs = row().apply { background = color(panel, 9, stroke); setPadding(dp(3),dp(3),dp(3),dp(3)) }
+                val shortNames = listOf("Principal","Produtividade","Rede","Notícias")
+                pages.forEach { i ->
+                    tabs.addView(label(shortNames[i], 11.5f, if (i == page) foreground else muted).font(if (i == page) "sans-serif-medium" else "sans-serif").apply {
+                        gravity = Gravity.CENTER; setPadding(dp(9),dp(7),dp(9),dp(7)); if (i == page) background = color(Color.rgb(30,42,58), 6)
+                        isClickable = true; setOnClickListener { onPageSelected?.invoke(i) }
+                    }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(2) })
+                }
+                header.addView(tabs, LinearLayout.LayoutParams(-2,-2))
+            }
+            val hot = energy.stage>=2 || (prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold)
+            weighted(header, label(if (hot) "Bateria quente" else if (working) "" else "Fora do expediente", 11.5f, if (hot) coral else muted, hot).apply { setPadding(dp(10),0,dp(6),0); maxLines = 1 }, 1f)
+            if (fxInHeader) {
+                val q = s.exchange
+                val stale = q != null && (s.now - q.sourceMillis > 30*60_000L || s.exchangeStatus.error != null)
+                val when_ = q?.let { Instant.ofEpochMilli(it.sourceMillis).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")) }
+                val fx = row().apply { contentDescription = "Dólar comercial (compra), AwesomeAPI" + (when_?.let { ", cotação de $it" } ?: ""); setPadding(0,0,dp(12),0) }
+                fx.addView(label("US$",11.5f,labelColor,true))
+                fx.addView(label(q?.let { String.format(locale,"%.4f",it.bid) } ?: "—",12.5f,if (stale) amber else foreground).font("sans-serif-medium").apply { setPadding(dp(5),0,0,0) })
+                if (stale && when_ != null) fx.addView(label(" · " + when_,10.5f,amber))
+                header.addView(fx, LinearLayout.LayoutParams(-2,-2))
+            }
             if (prefs.battery) {
                 val b = s.battery
-                val status = when (energy.sample?.plugged ?: b.charging) { true -> " · energia"; false -> " · bateria"; null -> "" }
-                val value = (b.percent?.let { "$it%" } ?: "—") + status + (b.temperatureC?.let { " · " + String.format(locale,"%.1f°",it) } ?: "")
-                header.addView(label(value+(if(energy.stage>0)" · proteção "+energy.stage else ""),13f,if(energy.stage>=2)Color.rgb(245,151,122) else muted).apply { setPadding(dp(4),0,dp(10),0);setOnClickListener{onEnergyRequested?.invoke()} })
+                val plug = when (energy.sample?.plugged ?: b.charging) { false -> " · bateria"; else -> "" }
+                val value = (b.percent?.let { "$it%" } ?: "—") + (b.temperatureC?.let { " · " + String.format(locale,"%.0f°",it) } ?: "") + plug + (if (energy.stage > 0) " · proteção " + energy.stage else "")
+                val tone = if (energy.stage >= 2) coral else muted
+                val battery = row().apply { isClickable = true; contentDescription = "Energia e bateria"; setPadding(0,0,dp(4),0); setOnClickListener { onEnergyRequested?.invoke() } }
+                battery.addView(icon(R.drawable.ic_dd_battery, 16, tone))
+                battery.addView(label(value, 11.5f, tone).apply { setPadding(dp(5),0,0,0) })
+                header.addView(battery, LinearLayout.LayoutParams(-2,-2))
             }
-            if(prefs.morningBrief)header.addView(action("Resumo"){onBriefRequested?.invoke()},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
-            if (prefs.camera) header.addView(action("Câmera") { onCameraRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
-            if(prefs.radar && !prefs.weather)header.addView(action("Radar"){onRadarRequested?.invoke()},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
-            header.addView(action("Status") { onDiagnosticsRequested?.invoke() }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
-            header.addView(action("Ajustes") { onSettingsRequested?.invoke() })
-            navigation.removeAllViews()
-            val shortNames=listOf("Principal","Produtividade","Rede","Notícias / Futebol")
-            pages.forEach{i->
-                val tab=label(shortNames[i],12f,if(i==page)foreground else muted,i==page).apply{
-                    gravity=Gravity.CENTER;setPadding(dp(4),dp(5),dp(4),dp(5));background=color(if(i==page)Color.rgb(36,52,74) else panel,6)
-                    setOnClickListener{onPageSelected?.invoke(i)}
-                }
-                weighted(navigation,tab,1f,if(i==pages.last())0 else 4)
-            }
-            navigation.visibility=if(pages.size>1)VISIBLE else GONE
+            fun button(res: Int, description: String, click: () -> Unit) = header.addView(iconButton(res, description, click), LinearLayout.LayoutParams(dp(40), dp(36)).apply { marginStart = dp(5) })
+            if (prefs.morningBrief) button(R.drawable.ic_dd_brief, "Resumo do expediente") { onBriefRequested?.invoke() }
+            if (prefs.camera) button(R.drawable.ic_dd_camera, "Câmeras") { onCameraRequested?.invoke() }
+            if (prefs.radar && !prefs.weather) button(R.drawable.ic_dd_radar, "Radar de chuva") { onRadarRequested?.invoke() }
+            button(R.drawable.ic_dd_pulse, "Status e diagnóstico") { onDiagnosticsRequested?.invoke() }
+            button(R.drawable.ic_dd_sliders, "Ajustes") { onSettingsRequested?.invoke() }
         }
         val enabled=shown.intersect(ProductivityLogic.groups[page])
         val placement = DashboardLayout.place(prefs.order,prefs.rightModules,enabled)
         val signature = PlacementSignature(prefs.order,prefs.rightModules,enabled,newMode)
         val changed = layoutSignature != signature
         layoutSignature = signature
+        // 3.11: no painel principal a agenda ocupa uma coluna central própria.
+        val centerList = if (page == 0 && DockModule.AGENDA in enabled) listOf(DockModule.AGENDA) else emptyList()
+        val inHeader = if (fxInHeader) setOf(DockModule.FX) else emptySet()
+        val leftList = placement.left - centerList.toSet() - inHeader
+        val rightList = placement.right - centerList.toSet() - inHeader
         val oldLeft = if(changed) 0 else leftScroll.scrollY
+        val oldCenter = if(changed) 0 else centerScroll.scrollY
         val oldRight = if(changed) 0 else rightScroll.scrollY
-        leftScroll.visibility = if(placement.left.isEmpty()) GONE else VISIBLE
-        rightScroll.visibility = if(placement.right.isEmpty()) GONE else VISIBLE
+        leftScroll.visibility = if(leftList.isEmpty()) GONE else VISIBLE
+        centerScroll.visibility = if(centerList.isEmpty()) GONE else VISIBLE
+        rightScroll.visibility = if(rightList.isEmpty()) GONE else VISIBLE
         val focused = page==0 && (newMode == DashboardMode.MEETING || newMode == DashboardMode.UPCOMING)
-        val agendaOnRight = DockModule.AGENDA in placement.right
-        val leftWeight = if(focused && !agendaOnRight) 1.45f else 1f
-        val rightWeight = if(focused && agendaOnRight) 1.45f else 1.06f
-        if(changed || force) leftScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,leftWeight).apply {
-            marginEnd = if(placement.right.isNotEmpty()) dp(15) else 0
+        val three = centerList.isNotEmpty()
+        val leftWeight = if (three && focused) .8f else 1f
+        val centerWeight = if (focused) 1.55f else 1.22f
+        val rightWeight = if (three) .9f else 1.06f
+        if (changed || force) {
+            leftScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,leftWeight).apply { marginEnd = if (three || rightList.isNotEmpty()) dp(10) else 0 }
+            centerScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,centerWeight).apply { marginEnd = if (rightList.isNotEmpty()) dp(10) else 0 }
+            rightScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,rightWeight)
         }
-        if(changed || force) rightScroll.layoutParams = LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,rightWeight)
         fun buildModule(parent: LinearLayout,module: DockModule) {
             moduleScale = (prefs.sizes[module] ?: 100) / 100f
             when(module) {
                 DockModule.CLOCK -> {
-                    add(parent,label(time.format(DateTimeFormatter.ofPattern("HH:mm")),if(focused) 57f else 72f,foreground).apply { typeface = Typeface.create("sans-serif-light",Typeface.NORMAL) })
-                    add(parent,label(time.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM",locale)).replaceFirstChar { it.uppercase(locale) },18f,muted))
+                    add(parent,label(time.format(DateTimeFormatter.ofPattern("HH:mm")),if(focused) 60f else 78f,foreground).font("sans-serif-light").apply { letterSpacing = -.02f })
+                    add(parent,label(time.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM",locale)).replaceFirstChar { it.uppercase(locale) },if(focused) 13.5f else 15f,foreground).font("sans-serif-medium"),6)
                     if(prefs.holidays) {
                         val holiday=WorkSchedule.holiday(time.toLocalDate(),prefs.spHolidays)
                         val next=(WorkSchedule.holidays(time.year,prefs.spHolidays)+WorkSchedule.holidays(time.year+1,prefs.spHolidays)).firstOrNull{!it.date.isBefore(time.toLocalDate())}
                         val message=holiday?.let{"Feriado · "+it.name} ?: next?.let{"Próximo feriado · "+it.date.format(DateTimeFormatter.ofPattern("dd/MM"))+" · "+it.name} ?: "Feriados"
-                        add(parent,label(message,11f,if(holiday!=null) accent else muted).apply{setOnClickListener{onHolidaysRequested?.invoke()}},4)
+                        add(parent,label(message,11.5f,if(holiday!=null) accent else muted).apply{setOnClickListener{onHolidaysRequested?.invoke()}},4)
+                    }
+                    if(page==0 && prefs.world && !focused) {
+                        val others=zones.filter{it!=zone.id}.take(2)
+                        if(others.isNotEmpty()) {
+                            val line=row().apply{gravity=Gravity.TOP;setOnClickListener{onWorldRequested?.invoke()}}
+                            others.forEach{id->runCatching{
+                                val t=Instant.ofEpochMilli(s.now).atZone(ZoneId.of(id));val cell=column()
+                                cell.addView(label(ProductivityLogic.city(id).uppercase(locale),10f,labelColor,true).apply{letterSpacing=.08f})
+                                cell.addView(label(t.format(DateTimeFormatter.ofPattern("HH:mm")),17f,foreground).font("sans-serif-medium").apply{setPadding(0,dp(3),0,0)})
+                                line.addView(cell,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(20)})
+                            }}
+                            add(parent,line,12)
+                        }
                     }
                 }
                 DockModule.WEATHER -> weather(parent,current,prefs)
@@ -280,10 +350,10 @@ class DockView(context: Context) : FrameLayout(context) {
         fun key(module:DockModule):List<Any?> {
             val common=listOf(prefs,foreground,muted,panel,accent)
             val data:List<Any?> = when(module){
-                DockModule.CLOCK -> listOf(s.now/60_000,focused)
+                DockModule.CLOCK -> listOf(s.now/60_000,focused,zones,page)
                 DockModule.WEATHER -> listOf(current.weather,current.weatherStatus,current.location,current.weather?.let{s.now-it.updatedAtMillis>45*60_000L},current.weather?.let{ExtraLogic.heavyRain(it.hourly,s.now)})
                 DockModule.FORECAST -> listOf(current.weather,dailyPage)
-                DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar.loading,current.calendar.error,current.calendar.updated!=null,if(current.calendar.error!=null)current.calendar.updated else null,current.calendarSource,validDate,focused,s.now/60_000)
+                DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar.loading,current.calendar.error,current.calendar.updated!=null,if(current.calendar.error!=null)current.calendar.updated else null,current.calendarSource,validDate,focused,s.now/60_000,current.weekEvents)
                 DockModule.FX -> listOf(current.exchange,current.exchangeStatus,current.exchange?.let{s.now-it.sourceMillis>30*60_000L})
                 DockModule.TIMER -> emptyList()
                 DockModule.WORLD -> listOf(zones,s.now/60_000)
@@ -320,9 +390,10 @@ class DockView(context: Context) : FrameLayout(context) {
             modules.remove(module)?.view?.let{(it.parent as? LinearLayout)?.removeView(it)}
             if(module==DockModule.TIMER)timerText=null
         }
-        reconcile(left,placement.left);reconcile(right,placement.right)
+        reconcile(left,leftList);reconcile(center,centerList);reconcile(right,rightList)
         if(changed || force){
             leftScroll.post { leftScroll.scrollTo(0,oldLeft) }
+            centerScroll.post { centerScroll.scrollTo(0,oldCenter) }
             rightScroll.post { rightScroll.scrollTo(0,oldRight) }
         }
         if(prefs.animations && (transition || pageChanged || (changed && force))) {
@@ -370,12 +441,19 @@ class DockView(context: Context) : FrameLayout(context) {
         c.setOnClickListener{onNotesRequested?.invoke()}
     }
     private fun work(parent:LinearLayout,prefs:DockSettings,time:java.time.ZonedDateTime){
-        val c=card(parent);add(c,heading("EXPEDIENTE"))
+        val c=card(parent)
         val w=ProductivityLogic.work(time,prefs.start,prefs.end,prefs.working(time))
-        if(w==null){add(c,label("Fora do expediente",18f,muted),5);return}
-        add(c,label(Agenda.duration(w.remaining)+" restantes",22f,foreground,true),5)
-        val bar=ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progress=w.percent;progressTintList=ColorStateList.valueOf(accent);contentDescription=w.percent.toString()+"% do expediente"}
-        add(c,bar,5);add(c,label(w.percent.toString()+"% transcorrido · "+Agenda.duration(w.elapsed),12f,muted),3)
+        val top=row();weighted(top,heading("EXPEDIENTE"),1f);if(w!=null)top.addView(heading(w.percent.toString()+"%"));add(c,top)
+        if(w==null){
+            add(c,label("Fora do expediente",16f,muted).font("sans-serif-medium"),6)
+            WorkSchedule.nextStart(time,prefs.start,prefs.end,prefs.weekendsOff,prefs.holidaysOff,prefs.spHolidays)?.let{
+                add(c,label("Próximo início · "+it.format(DateTimeFormatter.ofPattern("EEE dd/MM · HH:mm",locale)),11f,muted),4)
+            }
+            return
+        }
+        add(c,label(Agenda.duration(w.remaining)+" restantes",18f,foreground).font("sans-serif-medium"),5)
+        add(c,bar(w.percent,accent,6).apply{contentDescription=w.percent.toString()+"% do expediente"},8)
+        add(c,label(String.format(locale,"%02d:00 – %02d:00",prefs.start,prefs.end)+" · "+(if(prefs.weekendsOff)"seg a sex" else "todos os dias"),11f,muted),6)
     }
     private fun network(parent:LinearLayout,prefs:DockSettings,now:Long){
         val c=card(parent);add(c,heading("CONECTIVIDADE"))
@@ -429,17 +507,24 @@ class DockView(context: Context) : FrameLayout(context) {
     }
     private fun exchange(parent:LinearLayout,s:DashboardState) {
         val c=card(parent)
-        add(c,heading("DÓLAR  /  USD-BRL"))
         val q=s.exchange
-        add(c,label(q?.let{"R$ "+String.format(locale,"%.4f",it.bid)} ?: "—",27f,foreground,true),4)
         val stale=q!=null && (s.now-q.sourceMillis>30*60_000L || s.exchangeStatus.error!=null)
-        val source=q?.let{Instant.ofEpochMilli(it.sourceMillis).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))}
-        add(c,label(when{
-            stale -> "Última cotação · "+source
-            q!=null -> "Compra · "+source
-            s.exchangeStatus.loading -> "Atualizando…"
-            else -> "Cotação indisponível"
-        }+" · AwesomeAPI",11f,if(stale) Color.rgb(232,174,111) else muted),4)
+        val r=row().apply{gravity=Gravity.BOTTOM}
+        val value=column()
+        value.addView(heading("DÓLAR · USD/BRL"))
+        value.addView(label(q?.let{"R$ "+String.format(locale,"%.4f",it.bid)} ?: "—",19f,foreground).font("sans-serif-medium").apply{setPadding(0,dp(3),0,0)})
+        weighted(r,value,1f)
+        val source=q?.let{Instant.ofEpochMilli(it.sourceMillis).atZone(zone).format(DateTimeFormatter.ofPattern(if(stale)"dd/MM HH:mm" else "HH:mm"))}
+        val meta=column().apply{gravity=Gravity.END}
+        meta.addView(label(when{
+            stale -> "última · "+source
+            q!=null -> "compra · "+source
+            s.exchangeStatus.loading -> "atualizando…"
+            else -> "indisponível"
+        },10.5f,if(stale) amber else labelColor))
+        meta.addView(label("AwesomeAPI",9.5f,labelColor).apply{setPadding(0,dp(2),0,0)})
+        r.addView(meta)
+        add(c,r)
     }
     private fun timer(parent:LinearLayout) {
         val c=card(parent)
@@ -449,138 +534,193 @@ class DockView(context: Context) : FrameLayout(context) {
     }
     private fun degree(value: Int?) = value?.let { "$it°" } ?: "—"
     private fun percent(value: Int?) = value?.let { "$it%" } ?: "—"
-    private fun symbol(code: Int?, day: Boolean?): String = when {
-        code == null -> "—"
-        code == 0 -> if (day == false) "☾" else "☀"
-        code in 1..2 -> if (day == false) "☾" else "⛅"
-        code == 3 -> "☁"
-        code in 45..48 -> "≋"
-        code in 71..77 || code in 85..86 -> "❄"
-        code >= 95 -> "ϟ"
-        code >= 51 -> "☂"
-        else -> "☁"
+    private fun weatherIcon(code: Int?, day: Boolean?): Int = when {
+        code == null -> R.drawable.wx_cloudy
+        code == 0 -> if (day == false) R.drawable.wx_clear_night else R.drawable.wx_clear_day
+        code in 1..2 -> if (day == false) R.drawable.wx_partly_night else R.drawable.wx_partly_day
+        code == 3 -> R.drawable.wx_cloudy
+        code in 45..48 -> R.drawable.wx_fog
+        code in 71..77 || code in 85..86 -> R.drawable.wx_snow
+        code >= 95 -> R.drawable.wx_storm
+        code >= 51 -> R.drawable.wx_rain
+        else -> R.drawable.wx_cloudy
     }
     private fun weather(parent: LinearLayout,s: DashboardState,prefs: DockSettings) {
         val w = s.weather
         val c = card(parent)
         val top = row()
-        val temp = row()
-        temp.addView(label(symbol(w?.weatherCode,w?.isDay),32f,accent).apply { setPadding(0,0,dp(8),0) })
-        temp.addView(label(degree(w?.temperatureC),40f,foreground,true))
-        weighted(top,temp,1f)
-        val detail = column()
-        add(detail,label(w?.weatherCode?.let { WeatherCode.labelPtBr(it) } ?: "Clima indisponível",15f,foreground,true))
-        add(detail,label("Sens. " + degree(w?.feelsLikeC) + "  ·  chuva " + percent(w?.rainChance),12f,muted),4)
-        add(detail,label("Mín. " + degree(w?.todayMinC) + "  /  máx. " + degree(w?.todayMaxC),12f,muted),3)
-        weighted(top,detail,1.3f)
-        add(c,top)
-        val indicators = mutableListOf<String>()
-        if (w != null) {
-            indicators.add("Umidade " + percent(w.humidityPercent))
-            if (prefs.uv) indicators.add("UV " + (w.uvIndex?.let { String.format(locale,"%.1f",it) } ?: "—"))
-            if (prefs.air) indicators.add("AQI " + (w.airQualityIndex?.toString() ?: "—"))
-            if (prefs.sun) indicators.add("Sol " + (w.sunrise ?: "—") + " / " + (w.sunset ?: "—"))
+        val place = if (s.location.startsWith("Pirituba")) "PIRITUBA" else if (s.location.isBlank()) "CLIMA" else "LOCAL ATUAL"
+        weighted(top,heading(place),1f)
+        if (prefs.radar) {
+            val chip = row().apply {
+                background = color(Color.TRANSPARENT,7,Color.rgb(42,52,66)); setPadding(dp(8),dp(5),dp(9),dp(5))
+                isClickable = true; isFocusable = true; contentDescription = "Abrir radar de chuva"; setOnClickListener { onRadarRequested?.invoke() }
+            }
+            chip.addView(icon(R.drawable.ic_dd_radar,13,Color.rgb(201,210,221)))
+            chip.addView(label("Radar",11f,Color.rgb(201,210,221)).apply { setPadding(dp(4),0,0,0) })
+            top.addView(chip)
         }
-        if (indicators.isNotEmpty()) add(c,label(indicators.joinToString("   ·   "),12f,muted),5)
+        add(c,top)
+        val main = row()
+        main.addView(icon(weatherIcon(w?.weatherCode,w?.isDay),30))
+        main.addView(label(degree(w?.temperatureC),32f,foreground).font("sans-serif-light").apply { setPadding(dp(8),0,dp(8),0) })
+        val detail = column()
+        detail.addView(label(w?.weatherCode?.let { WeatherCode.labelPtBr(it) } ?: "Clima indisponível",11.5f,foreground,true).apply { maxLines = 2 })
+        detail.addView(label("Sens. " + degree(w?.feelsLikeC),11f,muted).apply { setPadding(0,dp(2),0,0) })
+        detail.addView(label(degree(w?.todayMinC) + " / " + degree(w?.todayMaxC),11f,muted).apply { setPadding(0,dp(1),0,0) })
+        weighted(main,detail,1f)
+        add(c,main,5)
+        if (w != null) {
+            val stats = mutableListOf("CHUVA" to percent(w.rainChance), "UMID." to percent(w.humidityPercent))
+            if (prefs.uv) stats.add("UV" to (w.uvIndex?.let { String.format(locale,"%.0f",it) } ?: "—"))
+            if (prefs.air) stats.add("AQI" to (w.airQualityIndex?.toString() ?: "—"))
+            val grid = row()
+            stats.forEach { (k,v) ->
+                val cell = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+                cell.addView(label(k,9.5f,labelColor,true))
+                cell.addView(label(v,12.5f,foreground,true).apply { setPadding(0,dp(2),0,0) })
+                weighted(grid,cell,1f)
+            }
+            add(c,grid,7)
+        }
         val stale = w != null && (s.now - w.updatedAtMillis > 45*60_000L || s.weatherStatus.error != null)
         val text = when {
             stale -> "Dados desatualizados · " + stamp(w?.updatedAtMillis)
             s.weatherStatus.loading -> "Atualizando clima…"
             s.weatherStatus.error != null -> s.weatherStatus.error
-            w != null -> s.location + " · " + stamp(w.updatedAtMillis)
+            w != null -> (if (prefs.sun) "Sol " + (w.sunrise ?: "—") + "–" + (w.sunset ?: "—") + " · " else "") + "Open-Meteo " + stamp(w.updatedAtMillis)
             else -> "Aguardando dados meteorológicos"
         }
-        add(c,label(text,11f,if(stale || s.weatherStatus.error != null) Color.rgb(232,174,111) else muted),5)
-        if(prefs.rainAlert && w!=null && !stale) {
-            val warning=ExtraLogic.heavyRain(w.hourly,s.now)
-            if(warning!=null) add(c,label("Previsão de chuva forte / trovoadas · "+warning.hour,14f,Color.rgb(245,174,112),true),5)
+        add(c,label(text,10.5f,if (stale || s.weatherStatus.error != null) amber else labelColor),7)
+        if (prefs.rainAlert && w != null && !stale) {
+            val warning = ExtraLogic.heavyRain(w.hourly,s.now)
+            if (warning != null) {
+                val tone = Color.rgb(242,197,138)
+                val alert = row().apply { background = color(Color.rgb(42,31,20),8); setPadding(dp(8),dp(6),dp(8),dp(6)) }
+                alert.addView(icon(R.drawable.ic_dd_warning,13,tone))
+                weighted(alert,label("Chuva forte prevista · " + warning.hour,11f,tone,true).apply { setPadding(dp(6),0,0,0) },1f)
+                add(c,alert,7)
+            }
         }
-        if(prefs.radar) add(c,action("Abrir radar de chuva"){onRadarRequested?.invoke()},5)
     }
     private fun forecast(parent: LinearLayout,w: WeatherSnapshot?,prefs: DockSettings) {
-        val forecast = card(parent)
-        fun strip(title: String, values: List<Triple<String,String,String>>) {
-            add(forecast,heading(title),3)
-            val r = row()
-            values.forEachIndexed { index, v ->
-                val item = column()
-                item.gravity = Gravity.CENTER_HORIZONTAL
-                add(item,label(v.first,11f,muted).apply { gravity = Gravity.CENTER })
-                add(item,label(v.second,17f,foreground,true).apply { gravity = Gravity.CENTER },3)
-                add(item,label(v.third,11f,accent).apply { gravity = Gravity.CENTER },2)
-                weighted(r,item,1f,if(index == values.lastIndex) 0 else 3)
+        val c = card(parent).apply { setPadding(dp(12),dp(8),dp(12),dp(8)) }
+        if (w == null) { add(c,heading("PREVISÃO")); add(c,label("Previsão indisponível",13f,muted),5); return }
+        fun strip(title: String, items: List<Triple<String,Int,Pair<String,String>>>) {
+            add(c,heading(title),if (c.childCount == 0) 0 else 7)
+            val r = row().apply { gravity = Gravity.TOP }
+            items.forEach { (top,res,v) ->
+                val cell = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+                cell.addView(label(top,10f,muted))
+                cell.addView(icon(res,15).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(3) })
+                cell.addView(label(v.first,11.5f,foreground,true).apply { setPadding(0,dp(3),0,0) })
+                cell.addView(label(v.second,9.5f,accent).apply { setPadding(0,dp(1),0,0) })
+                weighted(r,cell,1f)
             }
-            add(forecast,r,4)
+            add(c,r,5)
         }
-        if (w == null) { add(forecast,label("Previsão indisponível",14f,muted)); return }
-        if (!prefs.alternate || !dailyPage) strip("PRÓXIMAS HORAS", w.hourly.take(6).map { Triple(it.hour,symbol(it.weatherCode,it.isDay) + " " + degree(it.temperatureC),percent(it.rainChance)) })
-        if (!prefs.alternate || dailyPage) strip("PRÓXIMOS DIAS", w.nextDays.map { Triple(it.dayLabel,symbol(it.weatherCode,true) + " " + degree(it.minC) + "/" + degree(it.maxC),percent(it.rainChance)) })
-        if (prefs.alternate) forecast.setOnClickListener { toggleForecast(!dailyPage) }
+        if (!prefs.alternate || !dailyPage) strip("PRÓXIMAS HORAS", w.hourly.take(6).map { Triple(it.hour.take(2) + "h", weatherIcon(it.weatherCode,it.isDay), degree(it.temperatureC) to percent(it.rainChance)) })
+        if (!prefs.alternate || dailyPage) strip("PRÓXIMOS DIAS", w.nextDays.map { Triple(it.dayLabel.replace(".",""), weatherIcon(it.weatherCode,true), (degree(it.minC) + "/" + degree(it.maxC)) to percent(it.rainChance)) })
+        if (prefs.alternate) c.setOnClickListener { toggleForecast(!dailyPage) }
     }
     private fun stamp(value: Long?): String = value?.let { Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm")) } ?: "—"
     private fun agenda(parent: LinearLayout,s: DashboardState,prefs: DockSettings,validDate: Boolean,focused: Boolean) {
-        add(parent,heading("AGENDA  /  HOJE"),6)
         val events = Agenda.visible(s.events,s.now)
         val active = Agenda.active(events,s.now)
         val next = Agenda.next(events,s.now)
-        val summary = card(parent,if (active.isNotEmpty()) Color.rgb(24,36,54) else panel)
+        fun gradient(top: Int, bottom: Int, line: Int) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top,bottom)).apply { cornerRadius = dp(14).toFloat(); setStroke(dp(1),line) }
+        val hero = column().apply { setPadding(dp(16),dp(13),dp(16),dp(14)) }
+        add(parent,hero)
+        fun tag(text: String, c: Int) { val r = row(); r.addView(dot(c,7)); r.addView(label(text,10.5f,c,true).apply { letterSpacing = .08f }); add(hero,r) }
+        fun ellipsized(v: TextView, lines: Int) = v.apply { maxLines = lines; ellipsize = TextUtils.TruncateAt.END }
         if (active.isNotEmpty()) {
-            add(summary,heading(if (active.size == 1) "EM ANDAMENTO" else active.size.toString() + " REUNIÕES EM ANDAMENTO"))
-            active.forEach { e ->
-                add(summary,label(e.title,if(focused) 21f else 17f,foreground,true),4)
-                if (prefs.countdown) add(summary,label("Termina em " + Agenda.duration(e.endMillis-s.now),if(focused) 20f else 14f,accent),3)
-                if(prefs.progress) {
+            hero.background = gradient(Color.rgb(22,35,58),Color.rgb(17,26,40),Color.rgb(51,73,106))
+            tag(if (active.size == 1) "EM ANDAMENTO" else active.size.toString() + " REUNIÕES EM ANDAMENTO", accent)
+            active.forEachIndexed { index, e ->
+                val primary = index == 0
+                add(hero,ellipsized(label(e.title,if (primary) (if (focused) 21f else 18f) else 15f,foreground,true),2),if (primary) 9 else 14)
+                val info = listOfNotNull(e.location?.takeIf { it.isNotBlank() }, Agenda.duration(e.endMillis-e.startMillis)).joinToString(" · ")
+                add(hero,ellipsized(label(info,12f,muted),1),4)
+                if (prefs.countdown) {
+                    val left = row().apply { gravity = Gravity.BOTTOM }
+                    left.addView(label("Termina em",13f,muted).apply { setPadding(0,0,0,dp(4)) })
+                    left.addView(label(Agenda.duration(e.endMillis-s.now),if (primary) (if (focused) 40f else 30f) else 20f,foreground).font("sans-serif-medium").apply { setPadding(dp(8),0,0,0) })
+                    add(hero,left,12)
+                }
+                if (prefs.progress) {
                     val value = DashboardLayout.progress(e,s.now)
-                    val bar = ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply {
-                        max = 100; progress = value; progressTintList = ColorStateList.valueOf(accent)
-                        progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(50,62,75))
-                        contentDescription = "$value% da reunião transcorridos"
-                    }
-                    summary.addView(bar,LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(7)).apply { topMargin = dp(6) })
-                    add(summary,label(stamp(e.startMillis)+" — "+stamp(e.endMillis)+" · "+value+"%",11f,muted),3)
+                    add(hero,bar(value,accent,8).apply { contentDescription = "$value% da reunião transcorridos" },10)
+                    val times = row()
+                    weighted(times,label(stamp(e.startMillis),11.5f,muted),1f)
+                    times.addView(label("$value%",11.5f,foreground,true))
+                    weighted(times,label(stamp(e.endMillis),11.5f,muted).apply { gravity = Gravity.END },1f)
+                    add(hero,times,6)
                 }
             }
-            if (next != null) add(summary,label("A seguir · " + stamp(next.startMillis) + if (prefs.countdown) " · em " + Agenda.duration(next.startMillis-s.now) else "",13f,muted),7)
+            if (next != null) add(hero,ellipsized(label("A seguir · " + stamp(next.startMillis) + " · " + next.title + (if (prefs.countdown) " · em " + Agenda.duration(next.startMillis-s.now) else ""),12f,muted),2),12)
         } else if (next != null) {
             val minutes = Agenda.minutes(next.startMillis-s.now)
-            val urgency = when { minutes <= 5 -> Color.rgb(245,151,122); minutes <= 15 -> Color.rgb(237,190,112); else -> accent }
-            add(summary,label("PRÓXIMA REUNIÃO",12f,urgency,true))
-            if (prefs.countdown) add(summary,label("Em " + Agenda.duration(next.startMillis-s.now),if(focused) 38f else 30f,urgency,true),4)
-            else add(summary,label(stamp(next.startMillis),28f,foreground,true),4)
-            add(summary,label(next.title,18f,foreground,true),4)
+            val urgency = if (minutes <= 15) amber else accent
+            hero.background = gradient(Color.rgb(20,27,37),Color.rgb(16,22,32),if (minutes <= 5) amber else Color.rgb(42,52,66))
+            tag("PRÓXIMA REUNIÃO",urgency)
+            val time = row().apply { gravity = Gravity.BOTTOM }
+            time.addView(label(if (prefs.countdown) "em " + Agenda.duration(next.startMillis-s.now) else stamp(next.startMillis),if (focused) 38f else 32f,urgency).font("sans-serif-medium"))
+            if (prefs.countdown) time.addView(label("às " + stamp(next.startMillis),12f,muted).apply { setPadding(dp(8),0,0,dp(5)) })
+            add(hero,time,4)
+            add(hero,ellipsized(label(next.title,16f,foreground,true),2),4)
+            val info = listOfNotNull(stamp(next.startMillis) + " – " + stamp(next.endMillis), Agenda.duration(next.endMillis-next.startMillis), next.location?.takeIf { it.isNotBlank() }).joinToString(" · ")
+            add(hero,ellipsized(label(info,11.5f,muted),1),5)
         } else {
-            add(summary,label(if(s.calendar.error != null) "Agenda indisponível" else if(s.calendar.updated == null || !validDate) "Consultando agenda…" else "Nenhuma reunião restante",22f,foreground,true))
-            add(summary,label(if(events.any { it.allDay }) "Eventos de dia inteiro abaixo" else "Sua linha do tempo aparecerá aqui",13f,muted),5)
+            hero.background = gradient(panel,panel,stroke)
+            add(hero,heading("AGENDA"))
+            add(hero,label(if (s.calendar.error != null) "Agenda indisponível" else if (s.calendar.updated == null || !validDate) "Consultando agenda…" else "Nenhuma reunião restante",18f,foreground).font("sans-serif-medium"),6)
+            if (events.any { it.allDay }) add(hero,label("Eventos de dia inteiro na lista abaixo",11.5f,muted),4)
         }
-        val status = s.calendar.error ?: if(s.calendar.loading) "Atualizando agenda…" else s.calendarSource
-        if(status.isNotBlank()) add(parent,label(status + if(s.calendar.error != null && s.calendar.updated != null) " · último dado " + stamp(s.calendar.updated) else "",11f,if(s.calendar.error != null) Color.rgb(232,174,111) else muted),6)
-        events.forEach { e ->
-            val line = row()
-            line.gravity = Gravity.TOP
-            line.setPadding(0,dp(7),0,dp(7))
-            val ongoing = !e.allDay && e.startMillis <= s.now
-            val timing = label(if(e.allDay) "Dia todo" else stamp(e.startMillis) + "\n" + stamp(e.endMillis),13f,if(ongoing) accent else muted,true)
-            line.addView(timing,LinearLayout.LayoutParams(dp(68),-2))
-            val marker = View(context).apply { background = color(if (ongoing || e == next) accent else Color.rgb(50,62,75),3) }
-            line.addView(marker,LinearLayout.LayoutParams(dp(3),dp(34)).apply { marginEnd = dp(9) })
-            val title = label(e.title,16f,foreground,ongoing || e == next)
-            weighted(line,title,1f)
-            if(!e.allDay && e.instanceKey.isNotBlank())line.addView(action("Ignorar"){onSkipRequested?.invoke(e)})
-            add(parent,line)
-            add(parent,View(context).apply { setBackgroundColor(panel); minimumHeight = dp(1) })
+        val all = s.events.sortedWith(compareBy<CalendarEvent> { if (it.allDay) 0 else 1 }.thenBy { it.startMillis })
+        val list = card(parent)
+        val head = row(); weighted(head,heading("HOJE"),1f); head.addView(heading(all.size.toString() + if (all.size == 1) " COMPROMISSO" else " COMPROMISSOS")); add(list,head)
+        val status = s.calendar.error ?: if (s.calendar.loading && s.calendar.updated == null) "Atualizando agenda…" else null
+        if (status != null) add(list,label(status + (if (s.calendar.error != null && s.calendar.updated != null) " · último dado " + stamp(s.calendar.updated) else ""),11f,amber),5)
+        if (all.isEmpty() && status == null) add(list,label("Nenhum compromisso hoje",13f,muted),7)
+        all.forEach { e ->
+            val past = !e.allDay && e.endMillis <= s.now
+            val ongoing = !e.allDay && e.startMillis <= s.now && e.endMillis > s.now
+            val isNext = e == next
+            val tone = when { ongoing -> accent; isNext -> if (Agenda.minutes(e.startMillis-s.now) <= 15) amber else accent; else -> Color.rgb(42,52,66) }
+            val line = row().apply { setPadding(0,dp(4),0,dp(4)); alpha = if (past) .5f else 1f }
+            line.addView(label(if (e.allDay) "Dia todo" else stamp(e.startMillis),12f,if (ongoing || isNext) tone else muted,true),LinearLayout.LayoutParams(dp(if (e.allDay) 58 else 42),-2))
+            line.addView(View(context).apply { background = color(tone,2) },LinearLayout.LayoutParams(dp(3),dp(22)).apply { marginEnd = dp(9) })
+            weighted(line,ellipsized(label(e.title,13f,foreground,ongoing || isNext),1),1f)
+            if (!e.allDay && e.instanceKey.isNotBlank()) { line.isLongClickable = true; line.setOnLongClickListener { onSkipRequested?.invoke(e); true } }
+            add(list,line,3)
         }
-        if(prefs.tomorrow && active.isEmpty() && next == null && validDate && s.calendar.updated != null) {
+        if (all.any { !it.allDay && it.instanceKey.isNotBlank() }) add(list,label("Toque longo em um compromisso para ignorá-lo só no DeskDock",10f,labelColor),6)
+        if (prefs.tomorrow && active.isEmpty() && next == null && validDate && s.calendar.updated != null) {
             val date = Instant.ofEpochMilli(s.now).atZone(zone).toLocalDate().plusDays(1)
-            val tomorrowCard = card(parent)
-            add(tomorrowCard,heading("AMANHÃ · "+date.format(DateTimeFormatter.ofPattern("dd/MM"))))
-            if(s.calendar.error != null) add(tomorrowCard,label("Últimos dados disponíveis",11f,muted),4)
-            if(s.tomorrowEvents.isEmpty()) add(tomorrowCard,label("Nenhum compromisso encontrado",15f,muted),7)
-            else s.tomorrowEvents.sortedWith(compareBy<CalendarEvent>{if(it.allDay) 0 else 1}.thenBy{it.startMillis}).forEach { e ->
-                val line = row().apply { gravity = Gravity.TOP }
-                val start = if(e.allDay) "Dia todo" else if(Instant.ofEpochMilli(e.startMillis).atZone(zone).toLocalDate().isBefore(date)) "Em curso" else stamp(e.startMillis)
-                line.addView(label(start,13f,muted,true),LinearLayout.LayoutParams(dp(68),-2))
-                weighted(line,label(e.title,15f,foreground),1f)
-                add(tomorrowCard,line,7)
+            add(list,heading("AMANHÃ · " + date.format(DateTimeFormatter.ofPattern("dd/MM"))),10)
+            if (s.tomorrowEvents.isEmpty()) add(list,label("Nenhum compromisso encontrado",12f,muted),5)
+            else s.tomorrowEvents.sortedWith(compareBy<CalendarEvent> { if (it.allDay) 0 else 1 }.thenBy { it.startMillis }).take(5).forEach { e ->
+                val line = row()
+                val start = if (e.allDay) "Dia todo" else if (Instant.ofEpochMilli(e.startMillis).atZone(zone).toLocalDate().isBefore(date)) "Em curso" else stamp(e.startMillis)
+                line.addView(label(start,12f,muted,true),LinearLayout.LayoutParams(dp(58),-2))
+                weighted(line,ellipsized(label(e.title,13f,foreground),1),1f)
+                add(list,line,5)
+            }
+        } else if (prefs.tomorrow && s.tomorrowEvents.isNotEmpty()) {
+            val first = s.tomorrowEvents.filter { !it.allDay }.minByOrNull { it.startMillis }
+            add(list,label("Amanhã · " + (first?.let { stamp(it.startMillis) + " primeiro compromisso" } ?: s.tomorrowEvents.size.toString() + " evento(s) de dia inteiro"),11f,labelColor),7)
+        }
+        if (active.isEmpty() && next == null) {
+            val from = Instant.ofEpochMilli(s.now).atZone(zone).toLocalDate().plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+            val later = s.weekEvents.filter { it.endMillis > from }.sortedBy { it.startMillis }
+            add(list,heading("PRÓXIMOS DIAS"),10)
+            if (later.isEmpty()) add(list,label("Nenhum outro compromisso nos próximos 7 dias",12f,muted),5)
+            later.take(5).forEach { e ->
+                val start = Instant.ofEpochMilli(e.startMillis).atZone(zone)
+                val line = row()
+                line.addView(label(start.format(DateTimeFormatter.ofPattern("EEE dd/MM",locale)).replace(".",""),12f,muted,true),LinearLayout.LayoutParams(dp(78),-2))
+                weighted(line,ellipsized(label((if (e.allDay) "Dia todo · " else start.format(DateTimeFormatter.ofPattern("HH:mm")) + " · ") + e.title,13f,foreground),1),1f)
+                add(list,line,5)
             }
         }
     }

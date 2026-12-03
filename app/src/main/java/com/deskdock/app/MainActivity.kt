@@ -26,7 +26,9 @@ import java.time.LocalDateTime
 import java.time.LocalDate
 import java.time.LocalTime
 import com.deskdock.app.data.SettingsBackup
-import com.deskdock.app.data.LocalConfigServer
+import com.deskdock.app.data.LocalServerService
+import com.deskdock.app.data.LocalServerBus
+import com.deskdock.app.data.WebSessions
 import com.deskdock.app.data.UpdateRepository
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
@@ -92,8 +94,6 @@ class MainActivity : Activity() {
     private var saverView:FrameLayout?=null
     private var saverClock:TextView?=null
     private var saverTick=0
-    private var boundIp:String?=null
-    private var lastWifiSeen=0L
     private var dayKey=""
     private var alertOverlay:FrameLayout?=null
     private var alertKey=""
@@ -104,7 +104,7 @@ class MainActivity : Activity() {
     private var previewRetryAt=0L
     private var pageIndex=0
     private val defaultZones=ProductivityLogic.DEFAULT_ZONES
-    private val energyStore by lazy{com.deskdock.app.data.EnergyStore(applicationContext)}
+    private val energyStore by lazy{com.deskdock.app.data.EnergyStore.get(applicationContext)}
     private val waterStore by lazy{com.deskdock.app.data.HydrationStore(applicationContext)}
     private var power=com.deskdock.app.data.EnergyStatus()
     private var waterReminderAt=0L
@@ -119,7 +119,6 @@ class MainActivity : Activity() {
     private var lastBrightness = -1f
     private var radarDialog:android.app.Dialog?=null
     private val cameraStore by lazy{CameraStore(prefs)}
-    private var localServer:LocalConfigServer?=null
     private var localDialog:AlertDialog?=null
     private var approvalDialog:AlertDialog?=null
     private val localPending=AtomicBoolean(false)
@@ -131,6 +130,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runCatching{DockSettings.migrateLayout311(prefs)}.onFailure{HealthMonitor.record(this,"Migração de layout",it)}
         settings = effectiveSettings()
         if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
         if(HealthMonitor.safeMode(this)) HealthMonitor.setSafe(this,true)
@@ -149,8 +149,11 @@ class MainActivity : Activity() {
         }
         camera = CameraSession(this) { controller.camera(it) }
         camera.onNotice={Toast.makeText(this,it,Toast.LENGTH_SHORT).show()};camera.onSnapshot={saveSnapshot(it)}
+        // 3.12: desenha também na área do entalhe (sem faixa preta) e recua só o necessário para nada ficar sob a câmera.
+        if(Build.VERSION.SDK_INT>=28) window.attributes=window.attributes.apply{layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES}
         root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.rgb(5,7,10))
+            setOnApplyWindowInsetsListener{v,insets->val cut=if(Build.VERSION.SDK_INT>=28)insets.displayCutout else null;v.setPadding(cut?.safeInsetLeft ?: 0,0,cut?.safeInsetRight ?: 0,0);insets}
             addView(dashboard, FrameLayout.LayoutParams(-1,-1))
             addView(camera, FrameLayout.LayoutParams(-1,-1))
         }
@@ -176,7 +179,7 @@ class MainActivity : Activity() {
         configureLight();refreshWater()
         s.launch{while(isActive){runCatching{val next=withContext(Dispatchers.IO){energyStore.sample(settings.thermalProtection)};applyEnergy(next);refreshWater();checkWaterReminder()}.onFailure{HealthMonitor.record(this@MainActivity,"Energia e hidratação",it)};delay(15_000L)}}
         lastInput=android.os.SystemClock.elapsedRealtime();dayKey=LocalDate.now().toString();previewCacheAt=0L
-        ensureLocalServer()
+        attachLocalServer();ensureLocalServer()
         s.launch{while(isActive){delay(5_000L);runCatching{ensureLocalServer();refreshTasks();notesStore.deliverDue();syncReminder();checkMorningBrief();updateSaver();val today=LocalDate.now().toString();if(today!=dayKey){dayKey=today;applySettings()}}.onFailure{HealthMonitor.record(this@MainActivity,"Rotina",it)}}}
         information.start()
         s.launch{information.state.collect{value->dashboard.updateInformation(value)}}
@@ -193,9 +196,11 @@ class MainActivity : Activity() {
         val timerEnd=prefs.getLong("timer_end",0); if(timerEnd>System.currentTimeMillis()) DockAutomation.scheduleTimer(this,timerEnd) else DockAutomation.finishTimer(this)
         s.launch { while(isActive) { delay(90_000L); dashboard.shiftForBurnInProtection(settings.shift) } }
         restartForecast();restartRotation()
+        s.launch{delay(20_000L);checkUpdate(quiet=true)}
     }
     override fun onPause() {
         sensors?.unregisterListener(lightListener);lux=null;brightnessSmoothed=null
+        detachLocalServer()
         dismissBrief();dismissReminder();hideSaver(); radarDialog?.dismiss(); radarDialog=null
         uiScope?.cancel(); uiScope = null;
         stopMini();closeMosaic();camera.stopSession(); forecastJob = null;rotationJob=null
@@ -203,7 +208,6 @@ class MainActivity : Activity() {
         controller.stop()
         super.onPause()
     }
-    override fun onStop(){closeLocalConfig();super.onStop()}
     override fun onDestroy() {
         closeLocalConfig();stopMini();closeMosaic();camera.dispose();pendingSnapshot?.recycle();pendingSnapshot=null;super.onDestroy()
     }
@@ -762,57 +766,55 @@ class MainActivity : Activity() {
             .setNegativeButton("Fechar",null).show()
     }
     private fun closeLocalConfig(){
-        localServer?.close();localServer=null;boundIp=null;localPending.set(false)
+        localPending.set(false)
         approvalDialog?.dismiss();approvalDialog=null
         val d=localDialog;localDialog=null;d?.dismiss()
     }
+    /** 3.12: o servidor vive no LocalServerService; a tela só garante que ele esteja iniciado. */
     private fun ensureLocalServer(){
-        if(!localPassword.configured() || HealthMonitor.safeMode(this)){if(localServer!=null)closeLocalConfig();return}
-        if(uiScope==null)return
-        try{
-            val cm=getSystemService(ConnectivityManager::class.java) ?: error("Rede indisponível")
-            val net=(listOfNotNull(cm.activeNetwork)+cm.allNetworks.toList()).distinct().firstOrNull{cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true} ?: error("Wi-Fi indisponível")
-            val ip=cm.getLinkProperties(net)?.linkAddresses?.map{it.address}?.firstOrNull{it is Inet4Address && it.isSiteLocalAddress} ?: error("Wi-Fi sem IPv4 local")
-            lastWifiSeen=android.os.SystemClock.elapsedRealtime()
-            if(localServer?.isActive()==true && boundIp==ip.hostAddress)return
-            closeLocalConfig()
-            lateinit var server:LocalConfigServer
-            server=LocalConfigServer(ip,prefs,localPassword,taskStore,{runOnUiThread{refreshTasks()}},notesStore,{runOnUiThread{refreshProductivity();syncReminder()}},energyStore,waterStore,{runOnUiThread{refreshWater()}}){json,complete->
-                if(!localPending.compareAndSet(false,true))false
-                else {
-                    runOnUiThread{
-                        if(localServer!==server || !server.isActive() || uiScope==null){localPending.set(false);complete("rejected");return@runOnUiThread}
-                        val before=SettingsBackup.snapshot(prefs)
-                        val changes=SettingsBackup.fields.filter{json.has(it.key) && json.get(it.key)!=before.opt(it.key)}
-                            .map{it.label+": "+before.opt(it.key)+" → "+json.get(it.key)}.toMutableList()
-                        if(json.has("module_order") && json.optString("module_order")!=before.optString("module_order"))changes.add("Nova ordem dos módulos")
-                        var outcome="rejected"
-                        val d=AlertDialog.Builder(this).setTitle("Aprovar configuração do PC?")
-                            .setMessage(if(changes.isEmpty())"Nenhuma alteração identificada." else changes.joinToString("\n"))
-                            .setPositiveButton("Aplicar"){_,_->
-                                if(localServer===server && server.isActive()){
-                                    try{check(SettingsBackup.apply(prefs,json));applySettings();outcome="applied";Toast.makeText(this,"Configurações aplicadas",Toast.LENGTH_SHORT).show()}
-                                    catch(e:Exception){outcome="failed";HealthMonitor.record(this,"Configuração local",e);Toast.makeText(this,"Falha ao aplicar",Toast.LENGTH_LONG).show()}
-                                }
-                            }.setNegativeButton("Rejeitar",null).create()
-                        d.setOnDismissListener{localPending.set(false);complete(outcome);if(approvalDialog===d)approvalDialog=null}
-                        approvalDialog=d;d.show()
-                        uiScope?.launch{delay(120_000L);if(approvalDialog===d && d.isShowing)d.dismiss()}
-                    }
-                    true
-                }
-            }
-            localServer=server;boundIp=ip.hostAddress
-        }catch(e:Exception){if(localServer!=null && android.os.SystemClock.elapsedRealtime()-lastWifiSeen>20_000L)closeLocalConfig()}
+        if(!localPassword.configured() || HealthMonitor.safeMode(this)){LocalServerService.stop(this);return}
+        if(LocalServerBus.server?.isActive()!=true)LocalServerService.start(this)
+    }
+    private fun attachLocalServer(){
+        LocalServerBus.onTasks={refreshTasks()}
+        LocalServerBus.onNotes={refreshProductivity();syncReminder()}
+        LocalServerBus.onWater={refreshWater()}
+        LocalServerBus.proposer={json,complete->proposeFromWeb(json,complete)}
+    }
+    private fun detachLocalServer(){
+        LocalServerBus.proposer=null;LocalServerBus.onTasks=null;LocalServerBus.onNotes=null;LocalServerBus.onWater=null
+        closeLocalConfig()
+    }
+    /** Alterações gerais vindas do PC continuam exigindo aprovação física, com a tela do DeskDock aberta. */
+    private fun proposeFromWeb(json:JSONObject,complete:(String)->Unit):Boolean{
+        if(!localPending.compareAndSet(false,true))return false
+        runOnUiThread{
+            if(uiScope==null || isFinishing){localPending.set(false);complete("rejected");return@runOnUiThread}
+            val before=SettingsBackup.snapshot(prefs)
+            val changes=SettingsBackup.fields.filter{json.has(it.key) && json.get(it.key)!=before.opt(it.key)}
+                .map{it.label+": "+before.opt(it.key)+" → "+json.get(it.key)}.toMutableList()
+            if(json.has("module_order") && json.optString("module_order")!=before.optString("module_order"))changes.add("Nova ordem dos módulos")
+            var outcome="rejected"
+            val d=AlertDialog.Builder(this).setTitle("Aprovar configuração do PC?")
+                .setMessage(if(changes.isEmpty())"Nenhuma alteração identificada." else changes.joinToString("\n"))
+                .setPositiveButton("Aplicar"){_,_->
+                    try{check(SettingsBackup.apply(prefs,json));applySettings();outcome="applied";Toast.makeText(this,"Configurações aplicadas",Toast.LENGTH_SHORT).show()}
+                    catch(e:Exception){outcome="failed";HealthMonitor.record(this,"Configuração local",e);Toast.makeText(this,"Falha ao aplicar",Toast.LENGTH_LONG).show()}
+                }.setNegativeButton("Rejeitar",null).create()
+            d.setOnDismissListener{localPending.set(false);complete(outcome);if(approvalDialog===d)approvalDialog=null}
+            approvalDialog=d;d.show()
+            uiScope?.launch{delay(120_000L);if(approvalDialog===d && d.isShowing)d.dismiss()}
+        }
+        return true
     }
     private fun openLocalConfig(){
         ensureLocalServer()
         val active=localPassword.configured()
         val d=AlertDialog.Builder(this).setTitle("Acesso pelo computador")
-            .setMessage((localServer?.address ?: if(active)"Aguardando Wi-Fi" else "Cadastre uma senha para habilitar")+"\n\nAcesso automático enquanto o DeskDock estiver em primeiro plano. Tarefas sem confirmação no celular. Configurações gerais ainda exigem aprovação. HTTP não criptografado: use somente rede privada de confiança e uma senha exclusiva.")
+            .setMessage((LocalServerService.address() ?: if(active)"Iniciando · aguardando Wi-Fi" else "Cadastre uma senha para habilitar")+"\n\nAcesso contínuo enquanto houver Wi-Fi, inclusive com a tela apagada ou o DeskDock em segundo plano; uma notificação fixa indica que o servidor está ativo. O login no navegador vale 12 horas, mesmo se o app reiniciar. Tarefas, lembretes e hidratação não precisam de confirmação; configurações gerais pedem aprovação com a tela do DeskDock aberta. HTTP não criptografado: use somente rede privada de confiança e uma senha exclusiva. No MIUI, deixe a economia de bateria do DeskDock em \"Sem restrições\" e a inicialização automática ativa.")
             .setPositiveButton(if(active)"Trocar senha" else "Cadastrar senha"){_,_->passwordDialog()}
             .setNegativeButton("Fechar",null)
-        if(active)d.setNeutralButton("Desativar"){_,_->AlertDialog.Builder(this).setTitle("Desativar acesso pelo PC?").setPositiveButton("Desativar"){_,_->closeLocalConfig();localPassword.clear()}.setNegativeButton("Cancelar",null).show()}
+        if(active)d.setNeutralButton("Desativar"){_,_->AlertDialog.Builder(this).setTitle("Desativar acesso pelo PC?").setPositiveButton("Desativar"){_,_->closeLocalConfig();localPassword.clear();WebSessions(this).clear();LocalServerService.stop(this)}.setNegativeButton("Cancelar",null).show()}
         d.show()
     }
     private fun passwordDialog(){
@@ -823,7 +825,7 @@ class MainActivity : Activity() {
         d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val pass=first.text.toString()
             if(pass.length !in 8..128 || pass!=second.text.toString()){first.error="Senha de 8 a 128 caracteres; confirme corretamente";return@setOnClickListener}
-            try{localPassword.set(pass);closeLocalConfig();ensureLocalServer();d.dismiss();openLocalConfig()}catch(e:Exception){first.error="Não foi possível salvar a senha"}
+            try{localPassword.set(pass);WebSessions(this).clear();LocalServerBus.server?.close();closeLocalConfig();ensureLocalServer();d.dismiss();openLocalConfig()}catch(e:Exception){first.error="Não foi possível salvar a senha"}
         }};d.show()
     }
     private fun refreshTasks(){runCatching{dashboard.updateTasks(taskStore.load())}.onFailure{HealthMonitor.record(this,"Tarefas",it)}}
@@ -1009,20 +1011,23 @@ class MainActivity : Activity() {
             }catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Backup inválido ou incompatível",Toast.LENGTH_LONG).show()}
         }
     }
-    private fun checkUpdate(){
+    /** quiet=true: verificação automática (no máximo a cada 12 h); só aparece algo se houver versão nova. */
+    private fun checkUpdate(quiet:Boolean=false){
         if(updating)return
         val scope=uiScope ?: return
+        if(quiet && (HealthMonitor.safeMode(this) || System.currentTimeMillis()-prefs.getLong("update_checked_at",0L)<12*3_600_000L))return
         updating=true
-        Toast.makeText(this,"Verificando versões oficiais…",Toast.LENGTH_SHORT).show()
+        prefs.edit().putLong("update_checked_at",System.currentTimeMillis()).apply()
+        if(!quiet)Toast.makeText(this,"Verificando versões oficiais…",Toast.LENGTH_SHORT).show()
         scope.launch{
             try{
                 val repo=UpdateRepository(applicationContext)
                 val release=withContext(Dispatchers.IO){repo.latest()}
-                if(release==null)AlertDialog.Builder(this@MainActivity).setTitle("Atualização").setMessage("Nenhuma versão mais recente com APK publicada no GitHub Releases.").setPositiveButton("Fechar",null).show()
-                else AlertDialog.Builder(this@MainActivity).setTitle("Versão "+release.version+" disponível").setMessage("Baixar APK e verificar pacote, versão e assinatura antes de abrir o instalador do Android?")
-                    .setPositiveButton("Baixar"){_,_->downloadUpdate(repo,release)}.setNegativeButton("Cancelar",null).show()
+                if(release==null){if(!quiet)AlertDialog.Builder(this@MainActivity).setTitle("Atualização").setMessage("Você já está na versão mais recente.").setPositiveButton("Fechar",null).show()}
+                else AlertDialog.Builder(this@MainActivity).setTitle("Versão "+release.version+" disponível").setMessage("O DeskDock baixa o APK (cerca de "+(release.size/1_000_000)+" MB), confere pacote, versão e assinatura e abre o instalador do Android. Suas configurações são mantidas.")
+                    .setPositiveButton("Atualizar agora"){_,_->downloadUpdate(repo,release)}.setNegativeButton("Depois",null).show()
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);Toast.makeText(this@MainActivity,"Não foi possível consultar atualizações",Toast.LENGTH_LONG).show()}
+            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);if(!quiet)Toast.makeText(this@MainActivity,"Não foi possível consultar atualizações",Toast.LENGTH_LONG).show()}
             finally{updating=false}
         }
     }
@@ -1248,7 +1253,7 @@ class MainActivity : Activity() {
         val network = getSystemService(ConnectivityManager::class.java)
         val capabilities = network?.let { it.getNetworkCapabilities(it.activeNetwork) }
         val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        val message = (localServer?.diagnostic() ?: "Servidor web: inativo")+"\n\n"+"Abertura automática: "+(if(Build.VERSION.SDK_INT<29 || Settings.canDrawOverlays(this))"autorizada" else "notificação")+"\nAlarmes exatos: "+(if(DockAutomation.exactAllowed(this))"permitidos" else "aproximados")+"\nAdministrador: "+(if(DockAutomation.adminEnabled(this))"ativo" else "inativo")+"\n\nInternet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
+        val message = LocalServerService.diagnostic()+"\n\n"+"Abertura automática: "+(if(Build.VERSION.SDK_INT<29 || Settings.canDrawOverlays(this))"autorizada" else "notificação")+"\nAlarmes exatos: "+(if(DockAutomation.exactAllowed(this))"permitidos" else "aproximados")+"\nAdministrador: "+(if(DockAutomation.adminEnabled(this))"ativo" else "inativo")+"\n\nInternet: " + (if(connected) "conectada" else "sem conexão validada") + "\n\nAgenda: " + format(s.calendar) + "\n" + s.calendarSource +
             "\n\nClima: " + format(s.weatherStatus) + "\n" + s.location +
             "\n\nDólar: " + format(s.exchangeStatus) + "\nBateria: " + format(s.batteryStatus) + "\nCâmera: " + format(s.cameraStatus) +
             "\n\nCalendário: " + if(checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED) "permitido" else "sem permissão"

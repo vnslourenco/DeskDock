@@ -12,6 +12,7 @@ data class PowerEvent(val at:Long,val plugged:Boolean)
 data class EnergyStatus(val sample:EnergySample?=null,val stage:Int=0,val unpluggedSince:Long?=null,val minutes:Long?=null)
 class EnergyStore(private val context:Context):SQLiteOpenHelper(context,"deskdock_energy.db",null,1){
     @Volatile var status=EnergyStatus();private set
+    companion object { @Volatile private var instance:EnergyStore?=null; fun get(c:Context):EnergyStore=instance ?: synchronized(this){instance ?: EnergyStore(c.applicationContext).also{instance=it}} }
     private var previous:EnergySample?=null
     private var lastSaved=0L
     private var dischargeStart:EnergySample?=null

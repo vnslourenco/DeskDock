@@ -122,13 +122,13 @@ class DashboardController(private val context: Context) {
             mutable.update { it.copy(weatherStatus = it.weatherStatus.copy(loading = true)) }
             try {
                 val coords = lastLocation ?: locationRepo.getCurrent()?.also { lastLocation = it }
-                val label = if (coords == null) "São Paulo · localização padrão" else "Localização do Android"
-                val payload = withContext(Dispatchers.IO) { weatherRepo.fetch(coords?.latitude ?: -23.5505, coords?.longitude ?: -46.6333) }
+                val label = if (coords == null) "Pirituba · localização padrão" else "Localização do Android"
+                val payload = withContext(Dispatchers.IO) { weatherRepo.fetch(coords?.latitude ?: -23.4809, coords?.longitude ?: -46.7261) }
                 val stamp = System.currentTimeMillis()
                 val snapshot = weatherRepo.parse(payload, stamp)
-                mutable.update { it.copy(weather = snapshot, weatherStatus = ServiceStatus(stamp), location = label,latitude=coords?.latitude ?: -23.5505,longitude=coords?.longitude ?: -46.6333) }
+                mutable.update { it.copy(weather = snapshot, weatherStatus = ServiceStatus(stamp), location = label,latitude=coords?.latitude ?: -23.4809,longitude=coords?.longitude ?: -46.7261) }
                 cache.edit().putString("forecast", payload.forecast.toString()).putString("air", payload.air?.toString())
-                    .putLong("timestamp", stamp).putString("location", label).putString("lat",(coords?.latitude ?: -23.5505).toString()).putString("lon",(coords?.longitude ?: -46.6333).toString()).apply()
+                    .putLong("timestamp", stamp).putString("location", label).putString("lat",(coords?.latitude ?: -23.4809).toString()).putString("lon",(coords?.longitude ?: -46.7261).toString()).apply()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { HealthMonitor.record(context,"Clima",e); mutable.update { it.copy(weatherStatus = it.weatherStatus.copy(error = "Falha na atualização do clima", loading = false)) } }
         }
