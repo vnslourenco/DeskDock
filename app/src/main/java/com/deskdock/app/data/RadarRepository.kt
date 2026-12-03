@@ -15,7 +15,7 @@ class RadarRepository(private val context:Context) {
     private fun connection(url:String,metadata:Boolean=false):HttpURLConnection=(URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout=8000;readTimeout=8000;useCaches=!metadata
         if(metadata){setRequestProperty("Cache-Control","no-cache, no-store, max-age=0");setRequestProperty("Pragma","no-cache")}
-        setRequestProperty("User-Agent","DeskDock/3.13.0 (https://github.com/vnslourenco/DeskDock)")
+        setRequestProperty("User-Agent","DeskDock/3.13.1 (https://github.com/vnslourenco/DeskDock)")
     }
     private fun json(url:String):JSONObject {
         // Parâmetro anti-cache: um cache intermediário já devolveu catálogo de dois dias atrás.

@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         ndk { abiFilters += listOf("arm64-v8a") } // Poco F1 (Snapdragon 845) é 64 bits: APK ~metade do tamanho
-        versionCode = 59
-        versionName = "3.13.0"
+        versionCode = 60
+        versionName = "3.13.1"
     }
 
     buildTypes {
