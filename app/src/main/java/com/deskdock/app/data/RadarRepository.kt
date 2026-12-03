@@ -15,10 +15,11 @@ class RadarRepository(private val context:Context) {
     private fun connection(url:String,metadata:Boolean=false):HttpURLConnection=(URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout=8000;readTimeout=8000;useCaches=!metadata
         if(metadata){setRequestProperty("Cache-Control","no-cache, no-store, max-age=0");setRequestProperty("Pragma","no-cache")}
-        setRequestProperty("User-Agent","DeskDock/3.9.8 (https://github.com/vnslourenco/DeskDock)")
+        setRequestProperty("User-Agent","DeskDock/3.10.0 (https://github.com/vnslourenco/DeskDock)")
     }
     private fun json(url:String):JSONObject {
-        val c=connection(url,true)
+        // Parâmetro anti-cache: um cache intermediário já devolveu catálogo de dois dias atrás.
+        val c=connection(url+(if(url.contains("?"))"&" else "?")+"_="+System.currentTimeMillis()/1000L,true)
         return try {check(c.responseCode in 200..299);JSONObject(c.inputStream.bufferedReader().use{it.readText()})}finally{c.disconnect()}
     }
     private fun tile(url:String):Bitmap {

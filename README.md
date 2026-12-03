@@ -72,3 +72,12 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Sem polling. Se a previsão falhar ou não houver horários futuros, mostra indisponibilidade, nunca substitui por histórico. Fontes e caráter experimental identificados na tela.
 - LibreWXR público: uso pessoal, melhor esforço, sem SLA. Dados via LibreWXR / NOAA RRQPE / ECMWF IFS / WRF-SMN, conforme região e disponibilidade. https://librewxr.net/terms.html
 - Testes unitários e teste de conectividade de catálogo e tile PNG na região de Pirituba pelo CI. Falha externa não impede build; observar resultado antes de afirmar disponibilidade.
+
+
+### 3.10.0 (passo 1)
+- Agenda ignora ocorrências canceladas (STATUS_CANCELED) e reuniões recusadas pelo usuário (ATTENDEE_STATUS_DECLINED). O calendário original continua somente leitura.
+- Clima sem permissão de localização usa Pirituba (-23.4809, -46.7261) como padrão, igual ao radar.
+- Catálogo do radar (RainViewer e LibreWXR) consultado com parâmetro anti-cache.
+- Atualizador aceita APK de até 200 MB (o APK com LibVLC tem cerca de 95 MB).
+- CI compila qualquer branch `deskdock-*`; o artefato leva o nome da branch.
+- Sem validação física. Build e assinatura dependem do GitHub Actions.
