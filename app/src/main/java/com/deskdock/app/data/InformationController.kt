@@ -13,7 +13,7 @@ class InformationController(private val c:Context){
     val state=mutable.asStateFlow()
     private var scope:CoroutineScope?=null
     private var net:Job?=null;private var rss:Job?=null;private var football:Job?=null
-    private var lastNewsAttempt=0L;private var lastFootballAttempt=0L
+    private var lastNewsAttempt=0L;private var lastFootballAttempt=0L;private var lastFootballFull=0L
     fun start(){
         if(scope!=null)return
         val s=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate+CoroutineExceptionHandler{_,e->HealthMonitor.record(c,"Informações",e)})
@@ -62,9 +62,12 @@ class InformationController(private val c:Context){
         lastFootballAttempt=now
         football=s.launch{
             try{
+                // Perto do jogo ou ao vivo: só o placar do dia da competição; consulta completa a cada 30 min.
+                val quick=near && data!=null && now-lastFootballFull<30*60_000L
                 val result=withContext(Dispatchers.IO){
-                    repo.football()
+                    repo.football(data,quick)
                 }
+                if(!quick)lastFootballFull=now
                 mutable.update{it.copy(football=result,footballAt=System.currentTimeMillis(),footballError=null)}
             }catch(e:CancellationException){throw e}catch(e:Exception){HealthMonitor.record(c,"Futebol",e);mutable.update{it.copy(footballError="ESPN indisponível · tentando novamente")}}
         }
@@ -73,7 +76,7 @@ class InformationController(private val c:Context){
         net?.cancel();net=null
         rss?.cancel();rss=null;football?.cancel();football=null
         mutable.update{it.copy(news=emptyList(),newsAt=null,newsError=null,football=null,footballAt=null,footballError=null)}
-        lastNewsAttempt=0;lastFootballAttempt=0
+        lastNewsAttempt=0;lastFootballAttempt=0;lastFootballFull=0
         refreshNetwork();refreshNews(true);refreshFootball(true)
     }
     fun refreshAll(){refreshNetwork();refreshNews(true);refreshFootball(true)}
