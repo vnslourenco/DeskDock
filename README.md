@@ -100,3 +100,9 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Painel principal: dólar no cabeçalho, coluna do clima compactada (nascer/pôr do sol na linha de status), previsão mais densa, agenda mostra os próximos dias quando não há reuniões, tela usa a área do entalhe sem faixa preta.
 - Prévia do navegador em três colunas, com o dólar no cabeçalho do painel principal.
 - No MIUI: economia de bateria do DeskDock em "Sem restrições" e inicialização automática ativa. Sem validação física.
+
+
+### 3.13.0
+- APK somente arm64-v8a (Poco F1 é 64 bits): cerca de metade do tamanho.
+- CI publica automaticamente um GitHub Release `vX.Y.Z` com `DeskDock-X.Y.Z.apk` quando a versão ainda não tem release. O atualizador do app (pacote, versão e assinatura verificados) instala por cima, mantendo os dados.
+- Verificação automática de atualização ao abrir o app, no máximo a cada 12 h; só mostra aviso se houver versão nova.

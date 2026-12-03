@@ -11,9 +11,9 @@ android {
         applicationId = "com.deskdock.app"
         minSdk = 26
         targetSdk = 35
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 58
-        versionName = "3.12.0"
+        ndk { abiFilters += listOf("arm64-v8a") } // Poco F1 (Snapdragon 845) é 64 bits: APK ~metade do tamanho
+        versionCode = 59
+        versionName = "3.13.0"
     }
 
     buildTypes {

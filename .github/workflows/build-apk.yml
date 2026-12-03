@@ -9,7 +9,7 @@ on:
       - .github/LATEST_RUN_ID
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -85,3 +85,21 @@ jobs:
           name: DeskDock-${{ github.ref_name }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release (atualização pelo app)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG já existe; nada publicado."
+            exit 0
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "DeskDock-$VERSION.apk"
+          gh release create "$TAG" "DeskDock-$VERSION.apk" --target "$GITHUB_SHA" --latest \
+            --title "DeskDock $VERSION" \
+            --notes "APK assinado com o certificado permanente. No celular: Ajustes → Backup e atualização → Verificar atualização. Alternativa: adb install -r DeskDock-$VERSION.apk."

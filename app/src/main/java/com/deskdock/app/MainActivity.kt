@@ -196,6 +196,7 @@ class MainActivity : Activity() {
         val timerEnd=prefs.getLong("timer_end",0); if(timerEnd>System.currentTimeMillis()) DockAutomation.scheduleTimer(this,timerEnd) else DockAutomation.finishTimer(this)
         s.launch { while(isActive) { delay(90_000L); dashboard.shiftForBurnInProtection(settings.shift) } }
         restartForecast();restartRotation()
+        s.launch{delay(20_000L);checkUpdate(quiet=true)}
     }
     override fun onPause() {
         sensors?.unregisterListener(lightListener);lux=null;brightnessSmoothed=null
@@ -1010,20 +1011,23 @@ class MainActivity : Activity() {
             }catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Backup inválido ou incompatível",Toast.LENGTH_LONG).show()}
         }
     }
-    private fun checkUpdate(){
+    /** quiet=true: verificação automática (no máximo a cada 12 h); só aparece algo se houver versão nova. */
+    private fun checkUpdate(quiet:Boolean=false){
         if(updating)return
         val scope=uiScope ?: return
+        if(quiet && (HealthMonitor.safeMode(this) || System.currentTimeMillis()-prefs.getLong("update_checked_at",0L)<12*3_600_000L))return
         updating=true
-        Toast.makeText(this,"Verificando versões oficiais…",Toast.LENGTH_SHORT).show()
+        prefs.edit().putLong("update_checked_at",System.currentTimeMillis()).apply()
+        if(!quiet)Toast.makeText(this,"Verificando versões oficiais…",Toast.LENGTH_SHORT).show()
         scope.launch{
             try{
                 val repo=UpdateRepository(applicationContext)
                 val release=withContext(Dispatchers.IO){repo.latest()}
-                if(release==null)AlertDialog.Builder(this@MainActivity).setTitle("Atualização").setMessage("Nenhuma versão mais recente com APK publicada no GitHub Releases.").setPositiveButton("Fechar",null).show()
-                else AlertDialog.Builder(this@MainActivity).setTitle("Versão "+release.version+" disponível").setMessage("Baixar APK e verificar pacote, versão e assinatura antes de abrir o instalador do Android?")
-                    .setPositiveButton("Baixar"){_,_->downloadUpdate(repo,release)}.setNegativeButton("Cancelar",null).show()
+                if(release==null){if(!quiet)AlertDialog.Builder(this@MainActivity).setTitle("Atualização").setMessage("Você já está na versão mais recente.").setPositiveButton("Fechar",null).show()}
+                else AlertDialog.Builder(this@MainActivity).setTitle("Versão "+release.version+" disponível").setMessage("O DeskDock baixa o APK (cerca de "+(release.size/1_000_000)+" MB), confere pacote, versão e assinatura e abre o instalador do Android. Suas configurações são mantidas.")
+                    .setPositiveButton("Atualizar agora"){_,_->downloadUpdate(repo,release)}.setNegativeButton("Depois",null).show()
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);Toast.makeText(this@MainActivity,"Não foi possível consultar atualizações",Toast.LENGTH_LONG).show()}
+            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);if(!quiet)Toast.makeText(this@MainActivity,"Não foi possível consultar atualizações",Toast.LENGTH_LONG).show()}
             finally{updating=false}
         }
     }
