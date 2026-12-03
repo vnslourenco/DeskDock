@@ -91,3 +91,12 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Agenda do dia com compromissos passados esmaecidos; toque longo ignora a ocorrência só no DeskDock.
 - Migração única (`layout_311`): aplica a nova ordem e as colunas padrão; tamanhos de texto e demais preferências são mantidos.
 - Pendente: a prévia da web ainda mostra duas colunas; não há validação no aparelho.
+
+
+### 3.12.0
+- Acesso pelo PC em serviço de primeiro plano (`LocalServerService`, tipo specialUse) com notificação fixa e WifiLock: continua ativo com a tela apagada ou o app em segundo plano; reinicia no boot e após atualização quando há senha cadastrada.
+- Sessões do navegador persistidas (`deskdock_web_sessions`, só o hash do cookie): o login de 12 h sobrevive a reinícios do app e do servidor. Trocar ou desativar a senha encerra todas as sessões.
+- Configurações gerais vindas do PC continuam exigindo aprovação com a tela do DeskDock aberta; tarefas, lembretes e hidratação não.
+- Painel principal: dólar no cabeçalho, coluna do clima compactada (nascer/pôr do sol na linha de status), previsão mais densa, agenda mostra os próximos dias quando não há reuniões, tela usa a área do entalhe sem faixa preta.
+- Prévia do navegador em três colunas, com o dólar no cabeçalho do painel principal.
+- No MIUI: economia de bateria do DeskDock em "Sem restrições" e inicialização automática ativa. Sem validação física.

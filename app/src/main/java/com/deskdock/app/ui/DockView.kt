@@ -134,7 +134,7 @@ class DockView(context: Context) : FrameLayout(context) {
     }
     private fun heading(value: String) = label(value, 10f, labelColor, true).apply { letterSpacing = .08f }
     private fun card(parent: LinearLayout, tint: Int = panel): LinearLayout = column().apply {
-        background = color(tint,12,stroke); setPadding(dp(12),dp(10),dp(12),dp(10)); add(parent,this,8)
+        background = color(tint,12,stroke); setPadding(dp(12),dp(10),dp(12),dp(10)); add(parent,this,if (parent.childCount == 0) 0 else 8)
     }
     private fun action(value: String, click: () -> Unit) = label(value, 14f, foreground, true).apply {
         gravity = Gravity.CENTER; minHeight = dp(40); setPadding(dp(11),dp(4),dp(11),dp(4))
@@ -215,7 +215,9 @@ class DockView(context: Context) : FrameLayout(context) {
         val page=if(requestedPage !in pages)0 else requestedPage
         val pageChanged=shownPage!=page
         shownPage=page
-        val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
+        // 3.12: no painel principal em três colunas, o dólar vai para o cabeçalho e libera a coluna do clima.
+        val fxInHeader = page == 0 && DockModule.AGENDA in shown && DockModule.FX in shown
+        val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || (fxInHeader && (lastState?.exchange != s.exchange || lastState?.exchangeStatus?.error != s.exchangeStatus.error)) || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
         lastState = s; lastSettings = prefs
         if (prefs.rest && !working) {
             shell.visibility = GONE; cameraPreviewHost.visibility=GONE; restScreen.visibility = VISIBLE
@@ -241,7 +243,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 val shortNames = listOf("Principal","Produtividade","Rede","Notícias")
                 pages.forEach { i ->
                     tabs.addView(label(shortNames[i], 11.5f, if (i == page) foreground else muted).font(if (i == page) "sans-serif-medium" else "sans-serif").apply {
-                        gravity = Gravity.CENTER; setPadding(dp(11),dp(7),dp(11),dp(7)); if (i == page) background = color(Color.rgb(30,42,58), 6)
+                        gravity = Gravity.CENTER; setPadding(dp(9),dp(7),dp(9),dp(7)); if (i == page) background = color(Color.rgb(30,42,58), 6)
                         isClickable = true; setOnClickListener { onPageSelected?.invoke(i) }
                     }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(2) })
                 }
@@ -249,9 +251,19 @@ class DockView(context: Context) : FrameLayout(context) {
             }
             val hot = energy.stage>=2 || (prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold)
             weighted(header, label(if (hot) "Bateria quente" else if (working) "" else "Fora do expediente", 11.5f, if (hot) coral else muted, hot).apply { setPadding(dp(10),0,dp(6),0); maxLines = 1 }, 1f)
+            if (fxInHeader) {
+                val q = s.exchange
+                val stale = q != null && (s.now - q.sourceMillis > 30*60_000L || s.exchangeStatus.error != null)
+                val when_ = q?.let { Instant.ofEpochMilli(it.sourceMillis).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")) }
+                val fx = row().apply { contentDescription = "Dólar comercial (compra), AwesomeAPI" + (when_?.let { ", cotação de $it" } ?: ""); setPadding(0,0,dp(12),0) }
+                fx.addView(label("US$",11.5f,labelColor,true))
+                fx.addView(label(q?.let { String.format(locale,"%.4f",it.bid) } ?: "—",12.5f,if (stale) amber else foreground).font("sans-serif-medium").apply { setPadding(dp(5),0,0,0) })
+                if (stale && when_ != null) fx.addView(label(" · " + when_,10.5f,amber))
+                header.addView(fx, LinearLayout.LayoutParams(-2,-2))
+            }
             if (prefs.battery) {
                 val b = s.battery
-                val plug = when (energy.sample?.plugged ?: b.charging) { true -> " · energia"; false -> " · bateria"; null -> "" }
+                val plug = when (energy.sample?.plugged ?: b.charging) { false -> " · bateria"; else -> "" }
                 val value = (b.percent?.let { "$it%" } ?: "—") + (b.temperatureC?.let { " · " + String.format(locale,"%.0f°",it) } ?: "") + plug + (if (energy.stage > 0) " · proteção " + energy.stage else "")
                 val tone = if (energy.stage >= 2) coral else muted
                 val battery = row().apply { isClickable = true; contentDescription = "Energia e bateria"; setPadding(0,0,dp(4),0); setOnClickListener { onEnergyRequested?.invoke() } }
@@ -259,7 +271,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 battery.addView(label(value, 11.5f, tone).apply { setPadding(dp(5),0,0,0) })
                 header.addView(battery, LinearLayout.LayoutParams(-2,-2))
             }
-            fun button(res: Int, description: String, click: () -> Unit) = header.addView(iconButton(res, description, click), LinearLayout.LayoutParams(dp(42), dp(36)).apply { marginStart = dp(6) })
+            fun button(res: Int, description: String, click: () -> Unit) = header.addView(iconButton(res, description, click), LinearLayout.LayoutParams(dp(40), dp(36)).apply { marginStart = dp(5) })
             if (prefs.morningBrief) button(R.drawable.ic_dd_brief, "Resumo do expediente") { onBriefRequested?.invoke() }
             if (prefs.camera) button(R.drawable.ic_dd_camera, "Câmeras") { onCameraRequested?.invoke() }
             if (prefs.radar && !prefs.weather) button(R.drawable.ic_dd_radar, "Radar de chuva") { onRadarRequested?.invoke() }
@@ -273,8 +285,9 @@ class DockView(context: Context) : FrameLayout(context) {
         layoutSignature = signature
         // 3.11: no painel principal a agenda ocupa uma coluna central própria.
         val centerList = if (page == 0 && DockModule.AGENDA in enabled) listOf(DockModule.AGENDA) else emptyList()
-        val leftList = placement.left - centerList.toSet()
-        val rightList = placement.right - centerList.toSet()
+        val inHeader = if (fxInHeader) setOf(DockModule.FX) else emptySet()
+        val leftList = placement.left - centerList.toSet() - inHeader
+        val rightList = placement.right - centerList.toSet() - inHeader
         val oldLeft = if(changed) 0 else leftScroll.scrollY
         val oldCenter = if(changed) 0 else centerScroll.scrollY
         val oldRight = if(changed) 0 else rightScroll.scrollY
@@ -340,7 +353,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.CLOCK -> listOf(s.now/60_000,focused,zones,page)
                 DockModule.WEATHER -> listOf(current.weather,current.weatherStatus,current.location,current.weather?.let{s.now-it.updatedAtMillis>45*60_000L},current.weather?.let{ExtraLogic.heavyRain(it.hourly,s.now)})
                 DockModule.FORECAST -> listOf(current.weather,dailyPage)
-                DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar.loading,current.calendar.error,current.calendar.updated!=null,if(current.calendar.error!=null)current.calendar.updated else null,current.calendarSource,validDate,focused,s.now/60_000)
+                DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar.loading,current.calendar.error,current.calendar.updated!=null,if(current.calendar.error!=null)current.calendar.updated else null,current.calendarSource,validDate,focused,s.now/60_000,current.weekEvents)
                 DockModule.FX -> listOf(current.exchange,current.exchangeStatus,current.exchange?.let{s.now-it.sourceMillis>30*60_000L})
                 DockModule.TIMER -> emptyList()
                 DockModule.WORLD -> listOf(zones,s.now/60_000)
@@ -549,8 +562,8 @@ class DockView(context: Context) : FrameLayout(context) {
         }
         add(c,top)
         val main = row()
-        main.addView(icon(weatherIcon(w?.weatherCode,w?.isDay),34))
-        main.addView(label(degree(w?.temperatureC),34f,foreground).font("sans-serif-light").apply { setPadding(dp(8),0,dp(8),0) })
+        main.addView(icon(weatherIcon(w?.weatherCode,w?.isDay),30))
+        main.addView(label(degree(w?.temperatureC),32f,foreground).font("sans-serif-light").apply { setPadding(dp(8),0,dp(8),0) })
         val detail = column()
         detail.addView(label(w?.weatherCode?.let { WeatherCode.labelPtBr(it) } ?: "Clima indisponível",11.5f,foreground,true).apply { maxLines = 2 })
         detail.addView(label("Sens. " + degree(w?.feelsLikeC),11f,muted).apply { setPadding(0,dp(2),0,0) })
@@ -568,15 +581,14 @@ class DockView(context: Context) : FrameLayout(context) {
                 cell.addView(label(v,12.5f,foreground,true).apply { setPadding(0,dp(2),0,0) })
                 weighted(grid,cell,1f)
             }
-            add(c,grid,9)
-            if (prefs.sun) add(c,label("Sol " + (w.sunrise ?: "—") + " · " + (w.sunset ?: "—"),11f,muted),8)
+            add(c,grid,7)
         }
         val stale = w != null && (s.now - w.updatedAtMillis > 45*60_000L || s.weatherStatus.error != null)
         val text = when {
             stale -> "Dados desatualizados · " + stamp(w?.updatedAtMillis)
             s.weatherStatus.loading -> "Atualizando clima…"
             s.weatherStatus.error != null -> s.weatherStatus.error
-            w != null -> "Open-Meteo · " + stamp(w.updatedAtMillis)
+            w != null -> (if (prefs.sun) "Sol " + (w.sunrise ?: "—") + "–" + (w.sunset ?: "—") + " · " else "") + "Open-Meteo " + stamp(w.updatedAtMillis)
             else -> "Aguardando dados meteorológicos"
         }
         add(c,label(text,10.5f,if (stale || s.weatherStatus.error != null) amber else labelColor),7)
@@ -592,20 +604,20 @@ class DockView(context: Context) : FrameLayout(context) {
         }
     }
     private fun forecast(parent: LinearLayout,w: WeatherSnapshot?,prefs: DockSettings) {
-        val c = card(parent)
+        val c = card(parent).apply { setPadding(dp(12),dp(8),dp(12),dp(8)) }
         if (w == null) { add(c,heading("PREVISÃO")); add(c,label("Previsão indisponível",13f,muted),5); return }
         fun strip(title: String, items: List<Triple<String,Int,Pair<String,String>>>) {
-            add(c,heading(title),if (c.childCount == 0) 0 else 10)
+            add(c,heading(title),if (c.childCount == 0) 0 else 7)
             val r = row().apply { gravity = Gravity.TOP }
             items.forEach { (top,res,v) ->
                 val cell = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
-                cell.addView(label(top,10.5f,muted))
-                cell.addView(icon(res,18).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(4) })
-                cell.addView(label(v.first,12f,foreground,true).apply { setPadding(0,dp(3),0,0) })
-                cell.addView(label(v.second,10f,accent).apply { setPadding(0,dp(2),0,0) })
+                cell.addView(label(top,10f,muted))
+                cell.addView(icon(res,15).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(3) })
+                cell.addView(label(v.first,11.5f,foreground,true).apply { setPadding(0,dp(3),0,0) })
+                cell.addView(label(v.second,9.5f,accent).apply { setPadding(0,dp(1),0,0) })
                 weighted(r,cell,1f)
             }
-            add(c,r,6)
+            add(c,r,5)
         }
         if (!prefs.alternate || !dailyPage) strip("PRÓXIMAS HORAS", w.hourly.take(6).map { Triple(it.hour.take(2) + "h", weatherIcon(it.weatherCode,it.isDay), degree(it.temperatureC) to percent(it.rainChance)) })
         if (!prefs.alternate || dailyPage) strip("PRÓXIMOS DIAS", w.nextDays.map { Triple(it.dayLabel.replace(".",""), weatherIcon(it.weatherCode,true), (degree(it.minC) + "/" + degree(it.maxC)) to percent(it.rainChance)) })
@@ -697,6 +709,19 @@ class DockView(context: Context) : FrameLayout(context) {
         } else if (prefs.tomorrow && s.tomorrowEvents.isNotEmpty()) {
             val first = s.tomorrowEvents.filter { !it.allDay }.minByOrNull { it.startMillis }
             add(list,label("Amanhã · " + (first?.let { stamp(it.startMillis) + " primeiro compromisso" } ?: s.tomorrowEvents.size.toString() + " evento(s) de dia inteiro"),11f,labelColor),7)
+        }
+        if (active.isEmpty() && next == null) {
+            val from = Instant.ofEpochMilli(s.now).atZone(zone).toLocalDate().plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+            val later = s.weekEvents.filter { it.endMillis > from }.sortedBy { it.startMillis }
+            add(list,heading("PRÓXIMOS DIAS"),10)
+            if (later.isEmpty()) add(list,label("Nenhum outro compromisso nos próximos 7 dias",12f,muted),5)
+            later.take(5).forEach { e ->
+                val start = Instant.ofEpochMilli(e.startMillis).atZone(zone)
+                val line = row()
+                line.addView(label(start.format(DateTimeFormatter.ofPattern("EEE dd/MM",locale)).replace(".",""),12f,muted,true),LinearLayout.LayoutParams(dp(78),-2))
+                weighted(line,ellipsized(label((if (e.allDay) "Dia todo · " else start.format(DateTimeFormatter.ofPattern("HH:mm")) + " · ") + e.title,13f,foreground),1),1f)
+                add(list,line,5)
+            }
         }
     }
 }
