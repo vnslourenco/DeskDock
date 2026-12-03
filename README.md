@@ -118,3 +118,9 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Filtro de notícias com contexto: termos policiais e violentos sempre bloqueiam; termos ambíguos no futebol (morte, guerra, execução) só bloqueiam fora de contexto esportivo ou de fonte esportiva.
 - Corinthians em Brasileirão, Copa do Brasil, Libertadores, Sul-Americana e Paulistão (ESPN, sem token), com competição em cada jogo, próximos jogos (casa/fora) e classificação do Brasileirão. Perto do jogo ou ao vivo, só o placar do dia da competição é consultado a cada minuto.
 - Placar ao vivo do Corinthians no cabeçalho de qualquer painel (toque leva a Notícias e futebol).
+
+
+### 3.15.0
+- Painéis Produtividade e Rede no visual novo: relógio menor fora do Principal; tarefas com prioridade e prazo (hoje, vencida); semana em barras por dia; relógios internacionais com diferença de fuso; lembretes com cor por categoria; hidratação e temporizador redesenhados; conectividade com latência em destaque e barras de sinal Wi-Fi.
+- Radar: barra compacta com seletores segmentados (Pirituba / Grande SP, Radar atual / Previsão +1h), ícones de atualizar e fechar e indicador de quadros da previsão. Lógica de consulta inalterada.
+- Câmera em tela cheia: botões em pílulas translúcidas e mensagem de status em cartão centralizado. Reprodução inalterada.
