@@ -81,3 +81,13 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Atualizador aceita APK de até 200 MB (o APK com LibVLC tem cerca de 95 MB).
 - CI compila qualquer branch `deskdock-*`; o artefato leva o nome da branch.
 - Sem validação física. Build e assinatura dependem do GitHub Actions.
+
+
+### 3.11.0 (visual)
+- Painel principal em três colunas: relógio, relógios mundiais e expediente · reunião em destaque e agenda do dia · clima de Pirituba, previsão e dólar.
+- Cabeçalho compacto com abas dos painéis, bateria e botões com ícones vetoriais (câmera, status, ajustes, resumo).
+- Ícones de clima vetoriais no lugar de caracteres Unicode; cartões com borda fina, rótulos discretos e barras de progresso próprias.
+- Reunião em andamento: título, tempo restante, barra de progresso e próximo compromisso. Próxima reunião em âmbar quando faltam 15 minutos ou menos.
+- Agenda do dia com compromissos passados esmaecidos; toque longo ignora a ocorrência só no DeskDock.
+- Migração única (`layout_311`): aplica a nova ordem e as colunas padrão; tamanhos de texto e demais preferências são mantidos.
+- Pendente: a prévia da web ainda mostra duas colunas; não há validação no aparelho.

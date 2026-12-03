@@ -131,6 +131,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runCatching{DockSettings.migrateLayout311(prefs)}.onFailure{HealthMonitor.record(this,"Migração de layout",it)}
         settings = effectiveSettings()
         if(intent.getBooleanExtra("scheduled_launch",false) && Build.VERSION.SDK_INT>=27) setTurnScreenOn(true)
         if(HealthMonitor.safeMode(this)) HealthMonitor.setSafe(this,true)

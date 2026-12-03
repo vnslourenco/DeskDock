@@ -9,8 +9,9 @@ enum class DashboardMode { NORMAL, UPCOMING, MEETING, TOMORROW }
 data class Placement(val left: List<DockModule>, val right: List<DockModule>)
 
 object DashboardLayout {
-    val defaultOrder = DockModule.entries.toList()
-    val defaultRight = setOf(DockModule.AGENDA,DockModule.FX,DockModule.WORK,DockModule.NOTES,DockModule.TIMER,DockModule.FOOTBALL,DockModule.TASKS,DockModule.WEEK)
+    // 3.11: painel principal em três colunas (relógio/expediente · agenda · clima/dólar).
+    val defaultOrder = listOf(DockModule.CLOCK,DockModule.WORK,DockModule.WORLD,DockModule.TIMER,DockModule.FOOTBALL,DockModule.AGENDA,DockModule.WEATHER,DockModule.FORECAST,DockModule.FX,DockModule.NOTES,DockModule.TASKS,DockModule.WEEK,DockModule.HYDRATION,DockModule.NETWORK,DockModule.RSS)
+    val defaultRight = setOf(DockModule.WEATHER,DockModule.FORECAST,DockModule.FX,DockModule.NOTES,DockModule.TASKS,DockModule.WEEK,DockModule.HYDRATION,DockModule.NETWORK,DockModule.RSS)
     fun move(order:List<DockModule>,module:DockModule,visibleColumn:List<DockModule>,delta:Int):List<DockModule>{
         val at=visibleColumn.indexOf(module);if(at<0)return order
         val target=visibleColumn.getOrNull(at+delta) ?: return order

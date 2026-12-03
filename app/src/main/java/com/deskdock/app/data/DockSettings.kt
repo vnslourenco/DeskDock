@@ -27,6 +27,13 @@ data class DockSettings(
     }
     fun working(now:ZonedDateTime)=WorkSchedule.working(now,start,end,weekendsOff,holidaysOff,spHolidays)
     companion object {
+        /** 3.11: aplica uma única vez o novo layout padrão (ordem e coluna). Tamanhos e demais escolhas são preservados. */
+        fun migrateLayout311(p: SharedPreferences) {
+            if (p.getBoolean("layout_311", false)) return
+            val edit = p.edit().putString("module_order", DashboardLayout.defaultOrder.joinToString(",") { it.name })
+            DockModule.entries.forEach { edit.putBoolean("right_" + it.name, it in DashboardLayout.defaultRight) }
+            edit.putBoolean("layout_311", true).commit()
+        }
         fun read(p: SharedPreferences) = DockSettings(
             p.getBoolean("module_weather", true), p.getBoolean("module_agenda", true), p.getBoolean("module_battery", true), p.getBoolean("module_camera", true),
             p.getBoolean("show_uv", true), p.getBoolean("show_air", true), p.getBoolean("show_sun", true), p.getBoolean("show_countdown", true),
