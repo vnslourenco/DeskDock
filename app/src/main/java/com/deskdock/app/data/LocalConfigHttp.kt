@@ -41,7 +41,9 @@ object LocalConfigHttp {
         if(method!="POST")return Request(method,path,headers,emptyMap())
         if(headers["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)!="application/x-www-form-urlencoded")bad("Formato de formulário inválido. Reabra a página.")
         val length=headers["content-length"]?.toIntOrNull() ?: bad("Tamanho do formulário ausente.")
-        if(length !in 1..65536)bad("Tamanho do formulário inválido.")
+        // 3.16: a restauração de backup envia o arquivo inteiro como campo do formulário.
+        val max=if(path=="/restore")450_000 else 65536
+        if(length !in 1..max)bad("Tamanho do formulário inválido.")
         val body=ByteArray(length);var offset=0
         while(offset<length){check();val n=input.read(body,offset,length-offset);if(n<0)bad("Envio incompleto.");offset+=n}
         val data=linkedMapOf<String,String>()

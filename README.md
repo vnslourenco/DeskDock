@@ -124,3 +124,10 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Painéis Produtividade e Rede no visual novo: relógio menor fora do Principal; tarefas com prioridade e prazo (hoje, vencida); semana em barras por dia; relógios internacionais com diferença de fuso; lembretes com cor por categoria; hidratação e temporizador redesenhados; conectividade com latência em destaque e barras de sinal Wi-Fi.
 - Radar: barra compacta com seletores segmentados (Pirituba / Grande SP, Radar atual / Previsão +1h), ícones de atualizar e fechar e indicador de quadros da previsão. Lógica de consulta inalterada.
 - Câmera em tela cheia: botões em pílulas translúcidas e mensagem de status em cartão centralizado. Reprodução inalterada.
+
+
+### 3.16.0
+- Ajustes em tela cheia no visual do painel: categorias em cartões com descrição; formulários com chaves (liga/desliga), botões − / + (toque longo avança 5 passos) e seletores segmentados; botão Salvar em destaque. Demais diálogos (câmeras, lembretes, tarefas, senha) usam o tema escuro com borda fina.
+- Backup completo (`DeskDock-backup`, schema 1): configurações, layout, relógios, fontes RSS, tarefas, lembretes, reuniões ignoradas e hidratação. Não inclui câmeras, senha web, sessões, histórico de energia nem de falhas.
+- Pelo PC: página Backup no navegador para baixar e restaurar; a restauração exige aprovação no celular. No app: Ajustes → Backup e atualização. Arquivos antigos só de configurações (`DeskDock-settings`) continuam aceitos.
+- Na restauração, lembretes únicos já vencidos ficam encerrados e recorrentes vão para a próxima ocorrência, para não disparar alertas antigos de uma vez.

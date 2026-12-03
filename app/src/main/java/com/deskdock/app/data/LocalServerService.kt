@@ -31,6 +31,8 @@ object LocalServerBus {
     @Volatile var onNotes: (() -> Unit)? = null
     @Volatile var onWater: (() -> Unit)? = null
     @Volatile var server: LocalConfigServer? = null
+    @Volatile var backup: (() -> String)? = null
+    @Volatile var restorer: ((BackupBundle.Bundle, (String) -> Unit) -> Boolean)? = null
 }
 
 /** Sessões do navegador persistidas (somente o hash do identificador do cookie), para sobreviver a reinícios. */
@@ -71,6 +73,7 @@ class LocalServerService : Service() {
     override fun onCreate() {
         super.onCreate()
         foreground("Iniciando…")
+        LocalServerBus.backup = { BackupBundle.encode(applicationContext) }
         runCatching {
             @Suppress("DEPRECATION")
             wifiLock = applicationContext.getSystemService(WifiManager::class.java)
@@ -85,6 +88,7 @@ class LocalServerService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        LocalServerBus.backup = null
         close()
         runCatching { wifiLock?.release() }; wifiLock = null
         super.onDestroy()

@@ -65,6 +65,12 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
         output.write(("HTTP/1.1 "+status+"\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "+data.size+"\r\nConnection: close\r\n"+(cookie?.let{"Set-Cookie: "+it+"\r\n"} ?: "")+(location?.let{"Location: "+it+"\r\n"} ?: "")+"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
         output.write(data);output.flush()
     }
+    private fun download(socket:Socket,name:String,data:ByteArray){
+        val output=socket.getOutputStream()
+        output.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: "+data.size+"\r\nConnection: close\r\nContent-Disposition: attachment; filename=\""+name+"\"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        output.write(data);output.flush()
+    }
+    private fun backupPage(session:Session)=nav("backup")+"<div class='pagehead'><div><h2>Backup</h2><p>Inclui configurações, layout, relógios, fontes RSS, tarefas, lembretes, reuniões ignoradas e hidratação. Não inclui câmeras, senha de acesso, histórico de energia nem de falhas.</p></div></div><div class='homegrid'><section class='service'><small>BAIXAR</small><h2>Backup completo</h2><p><a href='/backup.json'>Baixar arquivo .json</a></p><p>Guarde o arquivo no PC. Ele não contém senhas nem endereços de câmeras.</p></section><section class='service'><small>RESTAURAR</small><h2>Enviar backup</h2><form method='post' action='/restore'><input type='hidden' name='code' value='"+session.csrf+"'><input type='hidden' name='data' id='restoreData'><label>Arquivo <input type='file' id='restoreFile' accept='application/json,.json'></label><p id='restoreState'>Escolha o arquivo. A restauração precisa ser aprovada no celular, com o DeskDock aberto.</p><button class='primary' id='restoreButton' disabled>Restaurar</button></form></section></div><script nonce='"+nonce+"'>const f=document.getElementById('restoreFile'),d=document.getElementById('restoreData'),b=document.getElementById('restoreButton'),st=document.getElementById('restoreState');f.addEventListener('change',()=>{const file=f.files[0];b.disabled=true;if(!file)return;if(file.size>300000){st.textContent='Arquivo grande demais para um backup do DeskDock.';return}const r=new FileReader();r.onload=()=>{d.value=r.result;b.disabled=false;st.textContent='Pronto para restaurar: '+file.name};r.readAsText(file)})</script>"
     private fun redirect(socket:Socket,path:String,cookie:String?=null)=response(socket,"303 See Other","",cookie,path)
     private fun fail(socket:Socket,status:String,message:String,back:String="/"){lastIssue=message;rejected.incrementAndGet();response(socket,status,"<section class='error'><h2>Não foi possível concluir</h2><p>"+html(message)+"</p><p><a href='"+back+"'>Voltar</a> · <a href='/status'>Diagnóstico da conexão</a></p><p>Use Voltar do navegador para recuperar o formulário. A última falha real fica registrada no diagnóstico.</p></section>")}
     private fun form(token:String):String=buildString{
@@ -104,7 +110,7 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
     private fun login()="<section class='service' style='max-width:460px;margin:32px auto'><h2>Entrar no DeskDock</h2><p>Acesso local. Use exclusivamente sua rede Wi-Fi de confiança; HTTP não é criptografado.</p><form method='post' action='/login'><label>Senha <input name='password' type='password' required minlength='8' maxlength='128' autocomplete='current-password'></label><button class='primary'>Entrar</button></form></section>"
     private fun nav(current:String)=buildString{
         append("<nav class='nav'>")
-        listOf("" to "Início","settings" to "Configurações","tasks" to "Tarefas","reminders" to "Lembretes","hydration" to "Hidratação","energy" to "Energia","status" to "Conexão").forEach{(path,label)->append("<a href='/"+path+"'"+(if(path==current)" aria-current='page'" else "")+">"+label+"</a>")}
+        listOf("" to "Início","settings" to "Configurações","tasks" to "Tarefas","reminders" to "Lembretes","hydration" to "Hidratação","energy" to "Energia","backup" to "Backup","status" to "Conexão").forEach{(path,label)->append("<a href='/"+path+"'"+(if(path==current)" aria-current='page'" else "")+">"+label+"</a>")}
         append("</nav>")
     }
     private fun home(session:Session)=nav("")+"<div class='pagehead'><div><h2>Central DeskDock</h2><p>Painel de gerenciamento na sua rede local</p></div><span class='chip'>● Conectado</span></div><div class='homegrid'><a class='service' href='/settings'><small>PAINÉIS</small><h2>Configurações</h2><p>Organize módulos, layout, aparência e rotação.</p></a><a class='service' href='/tasks'><small>PRODUTIVIDADE</small><h2>"+tasks.load().count{!it.done}+" tarefas pendentes</h2><p>Cadastre e gerencie tarefas.</p></a><a class='service' href='/reminders'><small>ALERTAS</small><h2>"+notes.load().count{it.due>0 && !it.notified}+" lembretes ativos</h2><p>Horário, repetição, som e destaque visual.</p></a><a class='service' href='/status'><small>CONEXÃO LOCAL</small><h2>Servidor web</h2><p>Diagnóstico e estado das solicitações.</p></a></div><form method='post' action='/logout'><input type='hidden' name='code' value='"+session.csrf+"'><button>Sair da sessão</button></form>"
@@ -209,12 +215,12 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
             if(req.method=="GET"){
                 if(req.path=="/favicon.ico"){response(socket,"204 No Content","");return}
                 if(session==null){response(socket,"200 OK",login());return}
-                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/reminders"->response(socket,"200 OK",remindersPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));"/hydration"->response(socket,"200 OK",waterPage(session));"/energy"->response(socket,"200 OK",energyPage());"/approval"->response(socket,"200 OK",approval(session));"/status"->response(socket,"200 OK",statusPage(session));else->fail(socket,"404 Not Found","Página não encontrada.")}
+                when(req.path){"/"->response(socket,"200 OK",home(session));"/tasks"->response(socket,"200 OK",taskPage(session));"/reminders"->response(socket,"200 OK",remindersPage(session));"/settings"->response(socket,"200 OK",form(session.csrf));"/hydration"->response(socket,"200 OK",waterPage(session));"/energy"->response(socket,"200 OK",energyPage());"/approval"->response(socket,"200 OK",approval(session));"/status"->response(socket,"200 OK",statusPage(session));"/backup"->response(socket,"200 OK",backupPage(session));"/backup.json"->{val b=LocalServerBus.backup?.invoke();if(b==null)fail(socket,"503 Service Unavailable","Backup indisponível no momento.","/backup") else download(socket,"DeskDock-backup-"+java.time.LocalDate.now()+".json",b.toByteArray(Charsets.UTF_8))};else->fail(socket,"404 Not Found","Página não encontrada.")}
                 return
             }
             if(req.method!="POST" || session==null || !MessageDigest.isEqual(session.csrf.toByteArray(),req.form["code"].orEmpty().toByteArray())){fail(socket,"403 Forbidden","Sessão expirada ou formulário antigo. Entre novamente e reabra a página.");return}
             val data=req.form
-            back=when{req.path.startsWith("/task-")->"/tasks";req.path.startsWith("/note-")->"/reminders";req.path=="/water-add"->"/hydration";req.path=="/save"->"/settings";else->"/"}
+            back=when{req.path.startsWith("/task-")->"/tasks";req.path.startsWith("/note-")->"/reminders";req.path=="/water-add"->"/hydration";req.path=="/restore"->"/backup";req.path=="/save"->"/settings";else->"/"}
             when(req.path){
                 "/logout"->{synchronized(authLock){sid?.let{sessions.remove(WebSessions.hash(it))};persist()};redirect(socket,"/","deskdock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")}
                 "/task-put","/task-toggle","/task-delete"->{
@@ -242,6 +248,16 @@ body{background:#0c1118;padding:26px 34px;font-size:14px}main{max-width:1500px}h
                         else->notes.snooze(id)
                     }
                     notesChanged();redirect(socket,"/reminders")
+                }
+                "/restore"->{
+                    val bundle=try{BackupBundle.decode(data["data"].orEmpty())}catch(e:Exception){fail(socket,"422 Unprocessable Content","Backup inválido: "+(e.message?.take(140) ?: "arquivo não reconhecido"),"/backup");return}
+                    synchronized(session){
+                        if(session.approval=="pending"){fail(socket,"409 Conflict","Já existe uma solicitação aguardando aprovação no celular.","/approval");return}
+                        session.approval="pending"
+                        val restorer=LocalServerBus.restorer
+                        if(restorer==null || !restorer(bundle){outcome->session.approval=outcome}){session.approval="rejected";fail(socket,"409 Conflict","Abra o DeskDock na tela do celular para aprovar a restauração.","/backup");return}
+                    }
+                    redirect(socket,"/approval")
                 }
                 "/water-add"->{water.add(data["ml"]?.toIntOrNull() ?: 0,DockSettings.read(prefs).waterGoal);waterChanged();redirect(socket,"/hydration")}
                 "/save"->{
