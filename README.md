@@ -111,3 +111,10 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 ### 3.13.1
 - Atualizador: no Android 9/10 a leitura da assinatura do APK baixado (`GET_SIGNING_CERTIFICATES`) pode vir vazia; agora usa a assinatura v1 presente no APK como alternativa, sem afrouxar a exigência de assinatura idêntica.
 - A mensagem de falha da atualização informa a etapa exata (download, leitura, pacote, versão ou assinatura).
+
+
+### 3.14.0
+- Notícias com fonte, horário relativo e link: tocar na manchete abre no navegador (somente https); toque longo no cartão abre as fontes RSS.
+- Filtro de notícias com contexto: termos policiais e violentos sempre bloqueiam; termos ambíguos no futebol (morte, guerra, execução) só bloqueiam fora de contexto esportivo ou de fonte esportiva.
+- Corinthians em Brasileirão, Copa do Brasil, Libertadores, Sul-Americana e Paulistão (ESPN, sem token), com competição em cada jogo, próximos jogos (casa/fora) e classificação do Brasileirão. Perto do jogo ou ao vivo, só o placar do dia da competição é consultado a cada minuto.
+- Placar ao vivo do Corinthians no cabeçalho de qualquer painel (toque leva a Notícias e futebol).

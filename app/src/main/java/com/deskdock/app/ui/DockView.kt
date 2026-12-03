@@ -50,6 +50,8 @@ class DockView(context: Context) : FrameLayout(context) {
     var onWaterAdd:((Int)->Unit)?=null
     var onWaterHistory:(()->Unit)?=null
     var onEnergyRequested:(()->Unit)?=null
+    var onLinkRequested:((String)->Unit)?=null
+    private var lastLiveKey:String?=null
     private var water=com.deskdock.app.data.HydrationStatus()
     fun updateWater(value:com.deskdock.app.data.HydrationStatus){if(water!=value){water=value;redraw()}}
     private var energy=com.deskdock.app.data.EnergyStatus()
@@ -217,7 +219,8 @@ class DockView(context: Context) : FrameLayout(context) {
         shownPage=page
         // 3.12: no painel principal em três colunas, o dólar vai para o cabeçalho e libera a coluna do clima.
         val fxInHeader = page == 0 && DockModule.AGENDA in shown && DockModule.FX in shown
-        val rebuildHeader = force || pageChanged || lastSettings != prefs || lastState?.battery != s.battery || (fxInHeader && (lastState?.exchange != s.exchange || lastState?.exchangeStatus?.error != s.exchangeStatus.error)) || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
+        val liveKey = if (prefs.football) info.football?.live?.let { it.id + it.score + it.clock } else null
+        val rebuildHeader = force || pageChanged || liveKey != lastLiveKey || lastSettings != prefs || lastState?.battery != s.battery || (fxInHeader && (lastState?.exchange != s.exchange || lastState?.exchangeStatus?.error != s.exchangeStatus.error)) || lastState?.now?.let { prefs.working(Instant.ofEpochMilli(it).atZone(zone)) } != working
         lastState = s; lastSettings = prefs
         if (prefs.rest && !working) {
             shell.visibility = GONE; cameraPreviewHost.visibility=GONE; restScreen.visibility = VISIBLE
@@ -250,8 +253,17 @@ class DockView(context: Context) : FrameLayout(context) {
                 header.addView(tabs, LinearLayout.LayoutParams(-2,-2))
             }
             val hot = energy.stage>=2 || (prefs.thermalAlert && (s.battery.temperatureC ?: -100f)>=prefs.thermalThreshold)
-            weighted(header, label(if (hot) "Bateria quente" else if (working) "" else "Fora do expediente", 11.5f, if (hot) coral else muted, hot).apply { setPadding(dp(10),0,dp(6),0); maxLines = 1 }, 1f)
-            if (fxInHeader) {
+            lastLiveKey = liveKey
+            val live = if (prefs.football) info.football?.live else null
+            if (live != null && !hot) {
+                // 3.14: placar ao vivo do Corinthians em qualquer painel; toque abre Notícias e futebol.
+                val pill = row().apply { setPadding(dp(10),0,dp(6),0); contentDescription = "Corinthians ao vivo"; if (3 in pages) { isClickable = true; setOnClickListener { onPageSelected?.invoke(3) } } }
+                pill.addView(dot(coral,7))
+                fun abbr(name: String, a: String) = a.ifBlank { name.take(3) }.uppercase(locale)
+                pill.addView(label(abbr(live.home,live.homeAbbr) + " " + (live.score ?: "×") + " " + abbr(live.away,live.awayAbbr) + (if (live.clock.isNotBlank()) " · " + live.clock else ""), 11.5f, foreground, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                weighted(header, pill, 1f)
+            } else weighted(header, label(if (hot) "Bateria quente" else if (working) "" else "Fora do expediente", 11.5f, if (hot) coral else muted, hot).apply { setPadding(dp(10),0,dp(6),0); maxLines = 1 }, 1f)
+            if (fxInHeader && live == null) {
                 val q = s.exchange
                 val stale = q != null && (s.now - q.sourceMillis > 30*60_000L || s.exchangeStatus.error != null)
                 val when_ = q?.let { Instant.ofEpochMilli(it.sourceMillis).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")) }
@@ -360,7 +372,7 @@ class DockView(context: Context) : FrameLayout(context) {
                 DockModule.NOTES -> listOf(notes,s.now/60_000)
                 DockModule.WORK -> listOf(s.now/60_000)
                 DockModule.NETWORK -> listOf(info.network,s.now/60_000)
-                DockModule.RSS -> listOf(info.news,info.newsAt,info.newsError)
+                DockModule.RSS -> listOf(info.news,info.newsAt,info.newsError,s.now/300_000)
                 DockModule.FOOTBALL -> listOf(info.football,info.footballAt,info.footballError,info.news)
                 DockModule.TASKS -> listOf(tasks)
                 DockModule.WEEK -> listOf(current.weekEvents,current.calendar.error,current.calendar.updated,s.now/60_000)
@@ -474,36 +486,96 @@ class DockView(context: Context) : FrameLayout(context) {
         }
         c.setOnClickListener{onNetworkRequested?.invoke()}
     }
+    private fun ago(at:Long,now:Long):String{
+        val m=((now-at)/60_000L).coerceAtLeast(0)
+        return when{m<1->"agora";m<60->"há $m min";m<24*60->"há "+(m/60)+" h";else->Instant.ofEpochMilli(at).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM"))}
+    }
+    private fun openable(view:View,link:String?){
+        if(link==null)return
+        view.isClickable=true;view.isFocusable=true;view.contentDescription="Abrir notícia no navegador"
+        view.setOnClickListener{onLinkRequested?.invoke(link)}
+    }
     private fun rss(parent:LinearLayout,now:Long){
-        val c=card(parent);add(c,heading("NOTÍCIAS · RSS"))
-        if(info.news.isEmpty())add(c,label(info.newsError ?: "Aguardando fontes",15f,muted),5)
-        if(info.news.isEmpty())add(c,action("Configurar fontes RSS"){onRssRequested?.invoke()},5)
-        else info.news.take(5).forEach{n->add(c,label(n.title,15f,foreground,true),7);add(c,label(n.source,11f,muted),2)}
-        info.newsAt?.let{add(c,label("Atualizado "+stamp(it),11f,muted),4)}
-        if(info.news.isNotEmpty() && info.newsError!=null)add(c,label(info.newsError.orEmpty(),11f,Color.rgb(245,174,112)),4)
-        c.setOnClickListener{onRssRequested?.invoke()}
+        val c=card(parent)
+        val top=row();weighted(top,heading("NOTÍCIAS"),1f);info.newsAt?.let{top.addView(heading("ATUALIZADO "+stamp(it)))};add(c,top)
+        if(info.news.isEmpty()){
+            add(c,label(info.newsError ?: "Aguardando fontes",14f,muted),6)
+            add(c,action("Configurar fontes RSS"){onRssRequested?.invoke()},8)
+        }
+        info.news.take(6).forEach{n->
+            val item=column().apply{setPadding(0,dp(9),0,dp(2))}
+            val meta=row()
+            meta.addView(label(n.source.uppercase(locale),9.5f,if(n.title.contains("Corinthians",true))amber else accent,true).apply{letterSpacing=.06f})
+            n.at?.let{meta.addView(label("  ·  "+ago(it,now),10f,labelColor))}
+            item.addView(meta)
+            item.addView(label(n.title,14f,foreground).font("sans-serif-medium").apply{maxLines=3;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(3),0,0)})
+            openable(item,n.link)
+            add(c,item)
+        }
+        if(info.news.isNotEmpty() && info.newsError!=null)add(c,label(info.newsError.orEmpty(),10.5f,amber),6)
+        if(info.news.isNotEmpty())add(c,label("Toque na manchete para abrir · toque longo aqui para configurar as fontes",10f,labelColor),9)
+        c.setOnLongClickListener{onRssRequested?.invoke();true}
     }
     private fun football(parent:LinearLayout,now:Long){
-        val c=card(parent);add(c,heading("CORINTHIANS · BRASILEIRÃO"))
         val f=info.football
-        if(f==null){add(c,label(info.footballError ?: "Aguardando dados",15f,muted),5);add(c,action("Atualizar Corinthians"){onFootballRequested?.invoke()},5)}
-        else{
-            add(c,label(f.team,22f,foreground,true),5)
-            add(c,label(if(f.position!=null)f.position.toString()+"º lugar · "+(f.points?.toString() ?: "—")+" pts" else "Classificação indisponível",14f,accent),4)
-            fun match(title:String,m:FootballMatch?){
-                if(m==null)return
-                add(c,label(title,11f,muted,true),7)
-                add(c,label(m.home+" "+(m.score ?: "×")+" "+m.away,15f,foreground,true),3)
-                add(c,label(Instant.ofEpochMilli(m.date).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")),11f,muted),2)
-            }
-            match("EM ANDAMENTO · DADOS DO PROVEDOR",f.live);match("ÚLTIMO RESULTADO",f.last);match("PRÓXIMO JOGO",f.next)
-            if(f.last==null && f.next==null && f.live==null)add(c,label("Nenhum jogo disponível no período consultado",12f,muted),4)
-            info.footballAt?.let{add(c,label("ESPN · "+stamp(it),11f,muted),5)}
-            info.footballError?.let{add(c,label(it,11f,Color.rgb(245,174,112)),4)}
+        val c=card(parent)
+        val top=row();weighted(top,heading("CORINTHIANS"),1f)
+        if(f?.position!=null)top.addView(heading("BRASILEIRÃO · "+f.position+"º · "+(f.points?.toString() ?: "—")+" PTS"))
+        add(c,top)
+        if(f==null){
+            add(c,label(info.footballError ?: "Aguardando dados",14f,muted),6)
+            add(c,action("Atualizar Corinthians"){onFootballRequested?.invoke()},8)
+            c.setOnLongClickListener{onFootballRequested?.invoke();true}
+            return
         }
+        val today=Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        fun block(title:String,m:FootballMatch,tone:Int,big:Boolean){
+            val box=column().apply{
+                if(big){background=color(Color.rgb(20,27,37),10,Color.rgb(42,52,66));setPadding(dp(12),dp(10),dp(12),dp(10))} else setPadding(0,dp(4),0,dp(2))
+            }
+            val head=row();head.addView(dot(tone,6))
+            weighted(head,label(title+(if(m.competition.isNotBlank())" · "+m.competition.uppercase(locale) else ""),9.5f,tone,true).apply{letterSpacing=.06f;maxLines=1;ellipsize=TextUtils.TruncateAt.END},1f)
+            box.addView(head)
+            val line=row().apply{setPadding(0,dp(6),0,0)}
+            weighted(line,label(m.home,if(big)15f else 13.5f,foreground,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.END},1f)
+            line.addView(label(m.score ?: "×",if(big)22f else 15f,if(m.score!=null)foreground else muted).font("sans-serif-medium").apply{setPadding(dp(10),0,dp(10),0)})
+            weighted(line,label(m.away,if(big)15f else 13.5f,foreground,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END},1f)
+            box.addView(line)
+            val whenText=if(m.status=="IN_PLAY")(m.clock.ifBlank{"em andamento"}+" · dados da ESPN")
+                else Instant.ofEpochMilli(m.date).atZone(zone).format(DateTimeFormatter.ofPattern("EEE dd/MM · HH:mm",locale)).replace(".","")
+            box.addView(label(whenText,10.5f,if(m.status=="IN_PLAY")coral else muted).apply{gravity=Gravity.CENTER_HORIZONTAL;setPadding(0,dp(4),0,0)},LinearLayout.LayoutParams(-1,-2))
+            add(c,box,8)
+        }
+        f.live?.let{block("AO VIVO",it,coral,true)}
+        if(f.live==null)f.next?.let{m->
+            val day=Instant.ofEpochMilli(m.date).atZone(zone).toLocalDate()
+            block(if(day==today)"HOJE" else if(day==today.plusDays(1))"AMANHÃ" else "PRÓXIMO JOGO",m,if(day==today)amber else accent,true)
+        }
+        f.last?.let{block("ÚLTIMO RESULTADO",it,labelColor,false)}
+        val more=f.upcoming.filter{it!=f.next}.take(3)
+        if(more.isNotEmpty()){
+            add(c,heading("CALENDÁRIO"),10)
+            more.forEach{m->
+                val r=row()
+                r.addView(label(Instant.ofEpochMilli(m.date).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm")),11.5f,muted,true),LinearLayout.LayoutParams(dp(82),-2))
+                val home=m.home.contains("Corinthians",true)
+                weighted(r,label("vs "+(if(home)m.away else m.home)+" · "+(if(home)"casa" else "fora")+" · "+m.competition,12.5f,foreground).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END},1f)
+                add(c,r,5)
+            }
+        }
+        if(f.last==null && f.next==null && f.live==null)add(c,label("Nenhum jogo encontrado no período consultado",12f,muted),6)
+        val status=listOfNotNull(info.footballAt?.let{"ESPN · "+stamp(it)},info.footballError).joinToString(" · ")
+        if(status.isNotBlank())add(c,label(status,10.5f,if(info.footballError!=null)amber else labelColor),8)
         val headlines=info.news.filter{it.title.contains("Corinthians",true)}.take(3)
-        if(headlines.isNotEmpty()){add(c,heading("CORINTHIANS · MANCHETES"),8);headlines.forEach{add(c,label(it.title,14f,foreground),5)}}
-        c.setOnClickListener{onFootballRequested?.invoke()}
+        if(headlines.isNotEmpty()){
+            add(c,heading("MANCHETES"),10)
+            headlines.forEach{n->
+                val item=label(n.title,13f,foreground).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
+                openable(item,n.link)
+                add(c,item,6)
+            }
+        }
+        c.setOnLongClickListener{onFootballRequested?.invoke();true}
     }
     private fun exchange(parent:LinearLayout,s:DashboardState) {
         val c=card(parent)

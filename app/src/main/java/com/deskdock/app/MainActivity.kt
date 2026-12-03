@@ -137,6 +137,7 @@ class MainActivity : Activity() {
         controller = DashboardController(applicationContext)
         information=InformationController(applicationContext)
         dashboard = DockView(this).apply {
+            onLinkRequested={url->openLink(url)}
             onWaterAdd={addWater(it)};onWaterHistory={waterMenu()};onEnergyRequested={energyMenu()}
             onRefreshRequested = { controller.refreshAll(); information.refreshAll() }
             onSettingsRequested = { settingsMenu() }
@@ -764,6 +765,12 @@ class MainActivity : Activity() {
             .setPositiveButton("Atualizar"){_,_->prefs.edit().putBoolean("module_football",true).apply();applySettings();information.refreshFootball(true)}
             .setNeutralButton("Desativar"){_,_->prefs.edit().putBoolean("module_football",false).apply();applySettings()}
             .setNegativeButton("Fechar",null).show()
+    }
+    private fun openLink(url:String){
+        val uri=runCatching{Uri.parse(url)}.getOrNull()
+        if(uri==null || uri.scheme!="https" || uri.host.isNullOrBlank()){Toast.makeText(this,"Link inválido",Toast.LENGTH_SHORT).show();return}
+        try{startActivity(Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE))}
+        catch(e:ActivityNotFoundException){Toast.makeText(this,"Nenhum navegador disponível",Toast.LENGTH_SHORT).show()}
     }
     private fun closeLocalConfig(){
         localPending.set(false)
