@@ -201,7 +201,7 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         sensors?.unregisterListener(lightListener);lux=null;brightnessSmoothed=null
-        detachLocalServer()
+        detachLocalServer();closeSheet()
         dismissBrief();dismissReminder();hideSaver(); radarDialog?.dismiss(); radarDialog=null
         uiScope?.cancel(); uiScope = null;
         stopMini();closeMosaic();camera.stopSession(); forecastJob = null;rotationJob=null
@@ -214,7 +214,7 @@ class MainActivity : Activity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus) enterImmersive();if(::dashboard.isInitialized && ::camera.isInitialized)syncMini() }
     @Deprecated("Legacy back handling for Android 8 compatibility")
-    override fun onBackPressed() { if(alertOverlay!=null){notesStore.pending().firstOrNull()?.let{notesStore.acknowledge(it.id)};dismissReminder();syncReminder();syncMini()} else if(morningOverlay!=null){dismissBrief();syncMini()} else if(camera.isOpen()) camera.stopSession() else if(mosaic!=null)closeMosaic() else super.onBackPressed() }
+    override fun onBackPressed() { if(sheet!=null)closeSheet() else if(alertOverlay!=null){notesStore.pending().firstOrNull()?.let{notesStore.acknowledge(it.id)};dismissReminder();syncReminder();syncMini()} else if(morningOverlay!=null){dismissBrief();syncMini()} else if(camera.isOpen()) camera.stopSession() else if(mosaic!=null)closeMosaic() else super.onBackPressed() }
     private fun brightness(now: Long) {
         val time=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
         val working=settings.working(time)
@@ -267,7 +267,7 @@ class MainActivity : Activity() {
     }
     private fun syncMini(){
         val host=dashboard.cameraPreviewHost
-        if(uiScope==null || power.stage>=1 || saverView!=null || alertOverlay!=null || morningOverlay!=null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
+        if(uiScope==null || sheet!=null || power.stage>=1 || saverView!=null || alertOverlay!=null || morningOverlay!=null || !settings.camera || !settings.cameraMini || host.visibility!=View.VISIBLE || camera.isOpen() || mosaic!=null || cameraDialogOpen || radarDialog!=null || !hasWindowFocus()){
             if(mini!=null)stopMini();return
         }
         val now=android.os.SystemClock.elapsedRealtime()
@@ -566,8 +566,7 @@ class MainActivity : Activity() {
     }
     private fun settingsMenu() {
         val categories = arrayOf("Módulos do painel","Aparência e horário","Agenda e clima","Câmeras RTSP","Diagnóstico e permissões","Organizar painéis (prévia)","Automação e energia","Feriados","Permissões de automação","Configurar pelo computador","Backup e atualização","Estabilidade e recuperação","Dashboards e produtividade","Informações e rede","Hidratação","Energia e bateria")
-        AlertDialog.Builder(this).setTitle("Configurações · DeskDock")
-            .setItems(categories) { _, which -> when(which) {
+        fun open(which:Int) { when(which) {
                 0 -> form(categories[0]) { check("Clima","module_weather",true); check("Agenda","module_agenda",true); check("Bateria","module_battery",true); check("Câmera","module_camera",true); check("Dólar","module_fx",true); check("Temporizador","module_timer",true); check("Radar de chuva","module_radar",true); check("Feriados","show_holidays",true);check("Relógios internacionais","module_world",true);check("Anotações","module_notes",true);check("Expediente","module_work",true);check("Internet","module_network",true);check("Wi-Fi","module_wifi",true);check("Notícias RSS","module_rss",ProductivityLogic.DEFAULT_INFO);check("Futebol","module_football",ProductivityLogic.DEFAULT_INFO);check("Tarefas","module_tasks",true);check("Agenda semanal","module_week",true);check("Hidratação","module_hydration",true) }
                 1 -> form(categories[1]) {
                     check("Modo noturno automático","night_mode",true)
@@ -621,7 +620,10 @@ class MainActivity : Activity() {
                 13 -> infoMenu()
                 14 -> waterMenu()
                 15 -> energyMenu()
-            } }.setNegativeButton("Fechar",null).show()
+            } }
+        val details=arrayOf("Ligue e desligue clima, agenda, câmera, dólar e outros","Tema, cor de destaque, brilho e expediente","Reuniões, contagem regressiva, chuva, UV e ar","Cadastrar câmeras, tempo de exibição e miniatura","Estado das fontes de dados e permissões","Ordem, coluna e tamanho de cada módulo","Iniciar no boot, apagar e acordar a tela","Calendário e feriados de São Paulo","Notificações, alarmes exatos e abertura automática","Endereço, senha e acesso pelo navegador","Backup completo e atualização do app","Modo seguro e histórico de falhas","Rotação, relógios, lembretes, tarefas e gestos","Internet, Wi-Fi, fontes RSS e Corinthians","Meta diária e lembretes de água","Bateria, temperatura e brilho adaptativo")
+        val version=runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull().orEmpty()
+        menuSheet("Ajustes","DeskDock "+version+" · toque em uma categoria",categories.mapIndexed{i,t->Tile(t,details.getOrElse(i){""}){open(i)}})
     }
     private fun availablePages():List<Int>{
         val active=buildSet{add(DockModule.CLOCK);if(settings.world)add(DockModule.WORLD);if(settings.notes)add(DockModule.NOTES);if(settings.timer)add(DockModule.TIMER);if(settings.workProgress)add(DockModule.WORK);if(settings.tasks)add(DockModule.TASKS);if(settings.week)add(DockModule.WEEK);if(settings.hydration)add(DockModule.HYDRATION);if(settings.network || settings.wifi)add(DockModule.NETWORK);if(settings.rss)add(DockModule.RSS);if(settings.football)add(DockModule.FOOTBALL)}
@@ -640,7 +642,7 @@ class MainActivity : Activity() {
         rotationJob=uiScope?.launch{
             while(isActive){
                 delay((settings.pageSeconds.getOrNull(pageIndex) ?: settings.rotateSeconds)*1000L)
-                if(!hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog?.isShowing==true || saverView!=null || alertOverlay!=null || morningOverlay!=null)continue
+                if(!hasWindowFocus() || sheet!=null || camera.isOpen() || mosaic!=null || radarDialog?.isShowing==true || saverView!=null || alertOverlay!=null || morningOverlay!=null)continue
                 val state=controller.state.value
                 val now=System.currentTimeMillis()
                 val fresh=state.agendaDate==LocalDate.now().toString() && state.calendar.updated!=null && state.calendar.error==null
@@ -811,9 +813,10 @@ class MainActivity : Activity() {
         LocalServerBus.onNotes={refreshProductivity();syncReminder()}
         LocalServerBus.onWater={refreshWater()}
         LocalServerBus.proposer={json,complete->proposeFromWeb(json,complete)}
+        LocalServerBus.restorer={bundle,complete->restoreFromWeb(bundle,complete)}
     }
     private fun detachLocalServer(){
-        LocalServerBus.proposer=null;LocalServerBus.onTasks=null;LocalServerBus.onNotes=null;LocalServerBus.onWater=null
+        LocalServerBus.proposer=null;LocalServerBus.restorer=null;LocalServerBus.onTasks=null;LocalServerBus.onNotes=null;LocalServerBus.onWater=null
         closeLocalConfig()
     }
     /** Alterações gerais vindas do PC continuam exigindo aprovação física, com a tela do DeskDock aberta. */
@@ -911,7 +914,7 @@ class MainActivity : Activity() {
             lastInput=android.os.SystemClock.elapsedRealtime()
             if(saverView!=null){gestureTracking=false;hideSaver();return true}
             gestureX=event.x;gestureY=event.y
-            gestureTracking=settings.swipePages && !camera.isOpen() && mosaic==null && radarDialog==null && alertOverlay==null && morningOverlay==null && hasWindowFocus() && availablePages().size>1
+            gestureTracking=settings.swipePages && sheet==null && !camera.isOpen() && mosaic==null && radarDialog==null && alertOverlay==null && morningOverlay==null && hasWindowFocus() && availablePages().size>1
         }
         if(event.pointerCount>1 || event.actionMasked==android.view.MotionEvent.ACTION_CANCEL)gestureTracking=false
         if(gestureTracking && event.actionMasked==android.view.MotionEvent.ACTION_MOVE){
@@ -996,7 +999,7 @@ class MainActivity : Activity() {
         val state=controller.state.value;val now=System.currentTimeMillis()
         val warning=settings.rainAlert && state.weather?.let{now-it.updatedAtMillis<45*60_000 && WeatherWarnings.upcoming(it.hourly,now).isNotEmpty()}==true
         val meeting=settings.agenda && state.calendar.error==null && state.agendaDate==LocalDate.now().toString() && ProductivityLogic.meetingPriority(state.events,now,state.calendar.updated!=null)
-        val allowed=settings.saver && alertOverlay==null && morningOverlay==null && !camera.isOpen() && mosaic==null && radarDialog==null && hasWindowFocus() && !meeting && !warning && !settings.sleep
+        val allowed=settings.saver && sheet==null && alertOverlay==null && morningOverlay==null && !camera.isOpen() && mosaic==null && radarDialog==null && hasWindowFocus() && !meeting && !warning && !settings.sleep
         if(!allowed){if(saverView!=null)hideSaver();return}
         if(android.os.SystemClock.elapsedRealtime()-lastInput<settings.saverMinutes*60_000L)return
         if(saverView==null){
@@ -1009,10 +1012,10 @@ class MainActivity : Activity() {
         window.attributes=window.attributes.apply{screenBrightness=.08f}
     }
     private fun maintenanceMenu(){
-        val options=arrayOf("Exportar layout e preferências (sem câmeras)","Restaurar layout e preferências","Verificar atualização")
+        val options=arrayOf("Exportar backup completo (sem câmeras e senha)","Restaurar backup","Verificar atualização")
         AlertDialog.Builder(this).setTitle("Backup e atualização").setItems(options){_,i->
             when(i){
-                0 -> startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"DeskDock-config.json"),61)
+                0 -> startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"DeskDock-backup-"+LocalDate.now()+".json"),61)
                 1 -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),62)
                 2 -> checkUpdate()
             }
@@ -1027,18 +1030,18 @@ class MainActivity : Activity() {
         val uri=data?.data ?: return
         if(requestCode==61){
             try{
-                contentResolver.openOutputStream(uri,"wt")?.use{it.write(SettingsBackup.encode(prefs).toByteArray(Charsets.UTF_8))} ?: error("Arquivo indisponível")
+                contentResolver.openOutputStream(uri,"wt")?.use{it.write(com.deskdock.app.data.BackupBundle.encode(applicationContext).toByteArray(Charsets.UTF_8))} ?: error("Arquivo indisponível")
                 Toast.makeText(this,"Backup salvo",Toast.LENGTH_SHORT).show()
             }catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Falha ao exportar",Toast.LENGTH_LONG).show()}
         }else if(requestCode==62){
             try{
                 val raw=contentResolver.openInputStream(uri)?.use{input->
                     val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096)
-                    while(true){val n=input.read(b);if(n<0)break;require(out.size()+n<=65536);out.write(b,0,n)};out.toString("UTF-8")
+                    while(true){val n=input.read(b);if(n<0)break;require(out.size()+n<=400_000);out.write(b,0,n)};out.toString("UTF-8")
                 } ?: error("Arquivo indisponível")
-                val json=SettingsBackup.decode(raw)
-                AlertDialog.Builder(this).setTitle("Restaurar configurações?").setMessage("As configurações compatíveis serão substituídas. Câmeras e permissões permanecem como estão.")
-                    .setPositiveButton("Restaurar"){_,_->try{check(SettingsBackup.apply(prefs,json));applySettings()}catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Falha ao restaurar",Toast.LENGTH_LONG).show()}}.setNegativeButton("Cancelar",null).show()
+                val bundle=com.deskdock.app.data.BackupBundle.decode(raw)
+                AlertDialog.Builder(this).setTitle("Restaurar backup?").setMessage("Será substituído: "+bundle.summary()+".\n\nCâmeras, senha de acesso e permissões permanecem como estão.")
+                    .setPositiveButton("Restaurar"){_,_->applyBundle(bundle)}.setNegativeButton("Cancelar",null).show()
             }catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Backup inválido ou incompatível",Toast.LENGTH_LONG).show()}
         }
     }
@@ -1182,33 +1185,142 @@ class MainActivity : Activity() {
         }}
         dialog.show();dialog.window?.setLayout(-1,-1)
     }
-    private inner class SettingsForm(val body: LinearLayout) {
-        val writers = mutableListOf<(SharedPreferences.Editor) -> Unit>()
-        fun check(title: String,key: String,default: Boolean) {
-            val field = CheckBox(this@MainActivity).apply { text = title; isChecked = prefs.getBoolean(key,default) }
-            body.addView(field); writers.add { it.putBoolean(key,field.isChecked) }
-        }
-        fun number(title: String,key: String,default: Int,min: Int,max: Int) {
-            body.addView(TextView(this@MainActivity).apply { text = title })
-            val field = EditText(this@MainActivity).apply { inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(); setText(prefs.getInt(key,default).toString()) }
-            body.addView(field); writers.add { it.putInt(key,field.text.toString().toIntOrNull()?.coerceIn(min,max) ?: default) }
-        }
-        fun choice(title: String,key: String,options: Array<String>) {
-            body.addView(TextView(this@MainActivity).apply { text = title })
-            val field = Spinner(this@MainActivity).apply {
-                adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options)
-                setSelection(prefs.getInt(key,0).coerceIn(options.indices))
+    // ===== 3.16: Ajustes em tela cheia no visual do painel =====
+    private var sheet:FrameLayout?=null
+    private fun dpi(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
+    private val uiFg=Color.rgb(236,239,244)
+    private val uiMuted=Color.rgb(154,166,180)
+    private val uiLabel=Color.rgb(135,147,162)
+    private val uiPanel=Color.rgb(14,19,26)
+    private val uiStroke=Color.rgb(28,36,48)
+    private fun uiAccent()=when(if(::settings.isInitialized)settings.accent else 0){1->Color.rgb(118,176,247);2->Color.rgb(229,179,113);3->Color.rgb(193,169,247);4->Color.rgb(238,152,157);5->Color.rgb(224,229,235);else->Color.rgb(141,180,232)}
+    private fun roundRect(fill:Int,radius:Int,line:Int?=null)=android.graphics.drawable.GradientDrawable().apply{setColor(fill);cornerRadius=dpi(radius).toFloat();if(line!=null)setStroke(dpi(1),line)}
+    private fun uiText(value:String,size:Float,color:Int,medium:Boolean=false)=TextView(this).apply{
+        text=value;textSize=size;setTextColor(color);includeFontPadding=false
+        typeface=android.graphics.Typeface.create(if(medium)"sans-serif-medium" else "sans-serif",android.graphics.Typeface.NORMAL)
+    }
+    private fun closeSheet(){sheet?.let{root.removeView(it)};sheet=null;if(uiScope!=null)dashboard.post{syncMini()}}
+    private fun openSheet(title:String,subtitle:String,primary:String?=null,onPrimary:(()->Unit)?=null,content:(LinearLayout)->Unit){
+        closeSheet();stopMini();hideSaver()
+        val v=FrameLayout(this).apply{setBackgroundColor(Color.rgb(5,7,10));elevation=35f;isClickable=true}
+        val col=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dpi(16),dpi(10),dpi(16),dpi(8))}
+        val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dpi(44)}
+        bar.addView(FrameLayout(this).apply{
+            background=roundRect(uiPanel,9,uiStroke);contentDescription="Fechar";isClickable=true;isFocusable=true;setOnClickListener{closeSheet()}
+            addView(ImageView(this@MainActivity).apply{setImageResource(R.drawable.ic_dd_close);imageTintList=android.content.res.ColorStateList.valueOf(Color.rgb(201,210,221))},FrameLayout.LayoutParams(dpi(17),dpi(17),Gravity.CENTER))
+        },LinearLayout.LayoutParams(dpi(42),dpi(38)))
+        val titles=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dpi(12),0,dpi(8),0)}
+        titles.addView(uiText(title,17f,uiFg,true))
+        titles.addView(uiText(subtitle,11.5f,uiMuted).apply{setPadding(0,dpi(3),0,0)})
+        bar.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
+        if(primary!=null && onPrimary!=null)bar.addView(uiText(primary,13.5f,Color.rgb(12,20,33),true).apply{
+            gravity=Gravity.CENTER;background=roundRect(uiAccent(),9);setPadding(dpi(20),dpi(11),dpi(20),dpi(11));isClickable=true;isFocusable=true;setOnClickListener{onPrimary()}
+        })
+        col.addView(bar,LinearLayout.LayoutParams(-1,-2))
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,0,0,dpi(12))}
+        content(body)
+        col.addView(ScrollView(this).apply{isScrollbarFadingEnabled=false;addView(body,FrameLayout.LayoutParams(-1,-2))},LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dpi(10)})
+        v.addView(col,FrameLayout.LayoutParams(-1,-1))
+        root.addView(v,FrameLayout.LayoutParams(-1,-1));sheet=v
+    }
+    private data class Tile(val title:String,val detail:String,val action:()->Unit)
+    private fun menuSheet(title:String,subtitle:String,tiles:List<Tile>){
+        openSheet(title,subtitle){body->
+            tiles.chunked(3).forEach{group->
+                val r=LinearLayout(this)
+                group.forEach{t->
+                    val card=LinearLayout(this).apply{
+                        orientation=LinearLayout.VERTICAL;background=roundRect(uiPanel,12,uiStroke);setPadding(dpi(14),dpi(12),dpi(14),dpi(12));minimumHeight=dpi(70)
+                        isClickable=true;isFocusable=true;contentDescription=t.title;setOnClickListener{t.action()}
+                    }
+                    card.addView(uiText(t.title,14.5f,uiFg,true))
+                    card.addView(uiText(t.detail,11.5f,uiMuted).apply{maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(0,dpi(5),0,0)})
+                    r.addView(card,LinearLayout.LayoutParams(0,-1,1f).apply{marginEnd=dpi(8)})
+                }
+                repeat(3-group.size){r.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{marginEnd=dpi(8)})}
+                body.addView(r,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dpi(8)})
             }
-            body.addView(field); writers.add { it.putInt(key,field.selectedItemPosition) }
         }
     }
-    private fun form(title: String,build: SettingsForm.() -> Unit) {
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32,8,32,12) }
-        val builder = SettingsForm(body).apply(build)
-        val scroll = ScrollView(this).apply { addView(body) }
-        AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Salvar") { _,_ ->
-            val edit = prefs.edit(); builder.writers.forEach { it(edit) }; edit.apply(); applySettings()
-        }.setNegativeButton("Cancelar",null).show()
+    private inner class SettingsForm(val body: LinearLayout) {
+        val writers = mutableListOf<(SharedPreferences.Editor) -> Unit>()
+        private fun row(title: String, control: View) {
+            if (body.childCount > 0) body.addView(View(this@MainActivity).apply { setBackgroundColor(uiStroke) }, LinearLayout.LayoutParams(-1, 1))
+            val r = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = dpi(54); setPadding(0, dpi(6), 0, dpi(6)) }
+            r.addView(uiText(title, 14f, uiFg).apply { setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(14) })
+            r.addView(control)
+            body.addView(r)
+        }
+        fun check(title: String, key: String, default: Boolean) {
+            val accent = uiAccent()
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            val sw = Switch(this@MainActivity).apply {
+                isChecked = prefs.getBoolean(key, default); contentDescription = title
+                thumbTintList = android.content.res.ColorStateList(states, intArrayOf(accent, Color.rgb(154,166,180)))
+                trackTintList = android.content.res.ColorStateList(states, intArrayOf(Color.argb(110, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.rgb(42,52,66)))
+            }
+            row(title, sw); writers.add { it.putBoolean(key, sw.isChecked) }
+        }
+        fun number(title: String, key: String, default: Int, min: Int, max: Int) {
+            var value = prefs.getInt(key, default).coerceIn(min, max)
+            val step = if (max - min >= 200) 10 else if (max - min >= 60) 5 else 1
+            val shown = uiText(value.toString(), 15f, uiFg, true).apply { gravity = Gravity.CENTER }
+            fun button(label: String, delta: Int) = uiText(label, 18f, uiFg).apply {
+                gravity = Gravity.CENTER; background = roundRect(uiPanel, 9, uiStroke); isClickable = true; isFocusable = true
+                contentDescription = (if (delta > 0) "Aumentar " else "Diminuir ") + title
+                setOnClickListener { value = (value + delta).coerceIn(min, max); shown.text = value.toString() }
+                setOnLongClickListener { value = (value + delta * 5).coerceIn(min, max); shown.text = value.toString(); true }
+            }
+            val box = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL }
+            box.addView(button("−", -step), LinearLayout.LayoutParams(dpi(42), dpi(38)))
+            box.addView(shown, LinearLayout.LayoutParams(dpi(62), -2))
+            box.addView(button("+", step), LinearLayout.LayoutParams(dpi(42), dpi(38)))
+            row(title + "  ·  " + min + "–" + max, box); writers.add { it.putInt(key, value) }
+        }
+        fun choice(title: String, key: String, options: Array<String>) {
+            var selected = prefs.getInt(key, 0).coerceIn(options.indices)
+            val box = LinearLayout(this@MainActivity).apply { background = roundRect(uiPanel, 9, uiStroke); setPadding(dpi(3), dpi(3), dpi(3), dpi(3)) }
+            val views = mutableListOf<TextView>()
+            fun paint() = views.forEachIndexed { i, v -> v.background = if (i == selected) roundRect(Color.rgb(30,42,58), 6) else null; v.setTextColor(if (i == selected) uiFg else uiMuted) }
+            options.forEachIndexed { i, o ->
+                val v = uiText(o, 12.5f, uiMuted).apply { gravity = Gravity.CENTER; setPadding(dpi(10), dpi(8), dpi(10), dpi(8)); isClickable = true; setOnClickListener { selected = i; paint() } }
+                views.add(v); box.addView(v)
+            }
+            paint()
+            row(title, HorizontalScrollView(this@MainActivity).apply { isHorizontalScrollBarEnabled = false; addView(box) })
+            writers.add { it.putInt(key, selected) }
+        }
+    }
+    private fun form(title: String, build: SettingsForm.() -> Unit) {
+        lateinit var builder: SettingsForm
+        openSheet(title, "As alterações valem ao tocar em Salvar", "Salvar", {
+            val edit = prefs.edit(); builder.writers.forEach { it(edit) }; edit.apply()
+            closeSheet(); applySettings(); Toast.makeText(this, "Configurações salvas", Toast.LENGTH_SHORT).show()
+        }) { body ->
+            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = roundRect(uiPanel, 12, uiStroke); setPadding(dpi(16), dpi(4), dpi(16), dpi(4)) }
+            builder = SettingsForm(card).apply(build)
+            body.addView(card, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+    // ===== backup completo =====
+    private fun applyBundle(b:com.deskdock.app.data.BackupBundle.Bundle):String=try{
+        com.deskdock.app.data.BackupBundle.apply(applicationContext,b)
+        applySettings();refreshTasks();refreshProductivity();refreshWater();controller.refreshCalendar();syncReminder()
+        Toast.makeText(this,"Backup restaurado",Toast.LENGTH_SHORT).show();"applied"
+    }catch(e:Exception){HealthMonitor.record(this,"Backup",e);Toast.makeText(this,"Falha ao restaurar o backup",Toast.LENGTH_LONG).show();"failed"}
+    private fun restoreFromWeb(b:com.deskdock.app.data.BackupBundle.Bundle,complete:(String)->Unit):Boolean{
+        if(!localPending.compareAndSet(false,true))return false
+        runOnUiThread{
+            if(uiScope==null || isFinishing){localPending.set(false);complete("rejected");return@runOnUiThread}
+            var outcome="rejected"
+            val d=AlertDialog.Builder(this).setTitle("Restaurar backup enviado pelo PC?")
+                .setMessage("Será substituído: "+b.summary()+".\n\nCâmeras, senha de acesso e permissões não são alteradas.")
+                .setPositiveButton("Restaurar"){_,_->outcome=applyBundle(b)}.setNegativeButton("Rejeitar",null).create()
+            d.setOnDismissListener{localPending.set(false);complete(outcome);if(approvalDialog===d)approvalDialog=null}
+            approvalDialog=d;d.show()
+            uiScope?.launch{delay(120_000L);if(approvalDialog===d && d.isShowing)d.dismiss()}
+        }
+        return true
     }
     private fun configureLight(){
         sensors?.unregisterListener(lightListener);lux=null;brightnessSmoothed=null

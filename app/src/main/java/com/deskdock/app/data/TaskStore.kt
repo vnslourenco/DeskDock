@@ -18,6 +18,7 @@ class TaskStore(c:Context){
   else {require(index>=0);items[index]=items[index].copy(title=t,priority=priority,due=due)}
   save(items)
  }
+ fun replaceAll(list:List<DockTask>)=synchronized(lock){save(list)}
  fun toggle(id:String)=synchronized(lock){val items=load();require(items.any{it.id==id});save(items.map{if(it.id==id)it.copy(done=!it.done)else it})}
  fun delete(id:String)=synchronized(lock){save(load().filterNot{it.id==id})}
  companion object{private val lock=Any();fun ordered(tasks:List<DockTask>)=tasks.sortedWith(compareBy<DockTask>{it.done}.thenByDescending{it.priority}.thenBy{it.due.ifBlank{"9999"}})}
