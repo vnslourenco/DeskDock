@@ -14,6 +14,8 @@ data class WeatherSnapshot(
 data class CalendarEvent(val title: String, val startMillis: Long, val endMillis: Long, val allDay: Boolean, val location: String? = null,val instanceKey:String="")
 data class BatteryInfo(val percent: Int?, val charging: Boolean?, val temperatureC: Float? = null)
 data class ServiceStatus(val updated: Long? = null, val error: String? = null, val loading: Boolean = false)
+/** 3.17: chuva prevista no ponto do painel pelo nowcast (LibreWXR). minutes=null: sem chuva na próxima hora. */
+data class RainSoon(val checkedAt:Long,val minutes:Int?,val intensity:String?,val frameTime:Long?,val error:String?=null)
 data class ExchangeQuote(val bid:Double,val sourceMillis:Long)
 data class DashboardState(
     val now: Long = System.currentTimeMillis(),
@@ -23,5 +25,5 @@ data class DashboardState(
     val battery: BatteryInfo = BatteryInfo(null, null), val batteryStatus: ServiceStatus = ServiceStatus(),
     val cameraStatus: ServiceStatus = ServiceStatus(),
     val tomorrowEvents: List<CalendarEvent> = emptyList(), val agendaDate: String? = null,
-    val exchange:ExchangeQuote?=null, val exchangeStatus:ServiceStatus=ServiceStatus(), val latitude:Double?=null, val longitude:Double?=null,val weekEvents:List<CalendarEvent> = emptyList(),val ignoredEvents:List<CalendarEvent> = emptyList()
+    val exchange:ExchangeQuote?=null, val exchangeStatus:ServiceStatus=ServiceStatus(), val latitude:Double?=null, val longitude:Double?=null,val weekEvents:List<CalendarEvent> = emptyList(),val ignoredEvents:List<CalendarEvent> = emptyList(),val rainSoon:RainSoon?=null
 )

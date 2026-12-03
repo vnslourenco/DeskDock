@@ -21,6 +21,8 @@ class DashboardController(private val context: Context) {
     private val exchangeRepo=ExchangeRepository()
     private val preferences=context.getSharedPreferences("deskdock",Context.MODE_PRIVATE)
     private var exchangeJob:Job?=null
+    private val nowcast=NowcastAlert()
+    private var nowcastJob:Job?=null
     private val calendarRepo = CalendarRepository(context)
     private val weatherRepo = WeatherRepository()
     private val locationRepo = LocationRepository(context)
@@ -79,11 +81,29 @@ class DashboardController(private val context: Context) {
             if (!HealthMonitor.safeMode(context) && DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now()).weather && (status.error != null || status.updated == null || System.currentTimeMillis() - status.updated > (if(ThermalGate.stage==1)60 else 30) * 60_000L)) refreshWeather()
             delay(60_000L)
         } }
+        s.launch { while (isActive) {
+            val p = DockSettings.read(preferences).forDate(java.time.ZonedDateTime.now())
+            if (!HealthMonitor.safeMode(context) && ThermalGate.stage < 2 && p.weather && p.nowcastAlert && System.currentTimeMillis() - (mutable.value.rainSoon?.checkedAt ?: 0L) >= 15 * 60_000L) refreshNowcast()
+            delay(60_000L)
+        } }
+    }
+    /** 3.17: chuva na próxima hora no ponto do painel; consulta a cada 15 min enquanto o painel está aberto. */
+    fun refreshNowcast() {
+        val s = scope ?: return
+        if (nowcastJob?.isActive == true) return
+        nowcastJob = s.launch {
+            val lat = mutable.value.latitude ?: -23.4809; val lon = mutable.value.longitude ?: -46.7261
+            try {
+                val result = withContext(Dispatchers.IO) { nowcast.check(lat, lon) }
+                mutable.update { it.copy(rainSoon = result) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(rainSoon = RainSoon(System.currentTimeMillis(), null, null, null, "Previsão indisponível")) } }
+        }
     }
     fun stop() {
         handler.removeCallbacks(changed)
         if (observing) { runCatching { context.contentResolver.unregisterContentObserver(observer) }; observing = false }
-        scope?.cancel(); scope = null; calendarJob = null; weatherJob = null; exchangeJob = null; calendarPending = false
+        scope?.cancel(); scope = null; calendarJob = null; weatherJob = null; exchangeJob = null; nowcastJob = null; calendarPending = false
         mutable.update { it.copy(calendar = it.calendar.copy(loading = false), weatherStatus = it.weatherStatus.copy(loading = false), exchangeStatus=it.exchangeStatus.copy(loading=false)) }
     }
     fun observe() {
