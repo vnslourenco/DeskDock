@@ -11,8 +11,9 @@ android {
         applicationId = "com.deskdock.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.3.3"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 55
+        versionName = "3.9.8"
     }
 
     buildTypes {
@@ -26,9 +27,9 @@ android {
 }
 
 dependencies {
-    // 1.8.0 is used intentionally for broader RTSP camera compatibility.
-    val media3Version = "1.8.0"
-    implementation("androidx.media3:media3-exoplayer:$media3Version")
-    implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
-    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
+    implementation("org.videolan.android:libvlc-all:3.6.5")
 }
+
+// Rebuild DeskDock 3.8 APK.

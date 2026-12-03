@@ -1,7 +1,74 @@
-# DeskDock
+# DeskDock 3.0
 
-Android desk dock MVP for an always-on Poco F1 display.
+Landscape Android desk display (min API 26). Native measured layouts replace the manually positioned Canvas. DashboardController owns independent coroutine refresh jobs and publishes immutable StateFlow snapshots. Calendar Provider observer plus one-minute polling, Open-Meteo current and forecast cache, Android battery, Media3 RTSP full-screen session, work-hour dimming and optional rest, diagnostics and categorized settings.
 
-Features: dark UI, clock/date, current weather, hourly forecast, 3-day forecast, Android/Outlook calendar events, battery status, fullscreen always-on mode and anti-burn-in pixel shifting.
+The existing deskdock SharedPreferences name and keys are retained to avoid destructive migration. Existing RTSP credentials remain on-device. Debug APK is built directly from versioned sources; no source rewriting. Debug builds may require the same signing key for in-place upgrades.
 
-Build status is handled by GitHub Actions and produces a debug APK artifact.
+CI: unit tests and assembleDebug, then upload APK. Device-specific camera and continuous operation still require physical validation.
+
+
+## 3.2
+Combined 3.1/3.2: adaptive meeting and imminent-meeting layouts, per-meeting progress, tomorrow preview, subtle context transitions, six accent colors and three surface themes, configurable module columns/order and per-module text scaling (75–125%). Tomorrow uses the local calendar day and UTC all-day dates. Device validation remains outstanding.
+
+
+## 3.5
+Adds exchange quote, heavy-rain forecast warning, RainViewer/OSM radar, timer, multiple RTSP cameras, thermal warning, national and optional São Paulo holidays, and opt-in Android boot/wake/screen sleep. Background activity launch and exact alarms depend on OS permission and device policy; screen timeout or optional explicitly authorized device-admin lock never bypasses the lock screen. Forecast warnings are not official civil-defense alerts. Radar is observational, coverage may be missing. Debug signing still varies across fresh runners.
+
+Optional user-approved display-over-other-apps permission enables background dashboard launch where the OS permits it, without creating overlays or dismissing secure keyguard. Without it, newer devices receive a notification instead.
+
+
+## 3.6
+Persistent signing requires owner-provided Actions secrets (SIGNING.md). Settings-only backup excludes camera credentials, timer state and privileged automation. Camera vault uses Android Keystore AES/GCM. Crash history omits messages and credentials; repeated crashes activate recovery mode on next opening.
+
+PC browser configuration: start an explicit 10-minute session on a trusted Wi-Fi LAN, type the 8-digit pairing code, edit only whitelisted display settings, then confirm changes physically on the phone. HTTP is not encrypted; no camera credentials, agenda content or privileged automation exposed. No Windows agent. GitHub Releases updater rejects mismatched package, version and signer, and requires Android installer confirmation. Device validation is pending.
+
+## 3.7
+Three dashboards with optional rotation and meeting priority; world clocks, local notes/reminders, work progress, Wi-Fi RSSI and periodic HTTPS network probe, RSS and optional football-data.org integration. No Windows agent. Football token is required; provider coverage/latency depends on account. New private note text, token, and feed URLs are not included in browser configuration or backups.
+
+## 3.7.1
+Browser setup listens on fixed TCP 8765 for each explicitly started Wi-Fi session. Robust bounded form parser handles ordinary Chromium headers and opaque origins with mandatory session code and phone confirmation. Error pages have actionable messages. Application theme uses blue/neutral/amber/lavender/coral, no green theme accents. External map/video imagery is not recolored.
+
+## 3.7.2
+Camera playback uses VideoLAN LibVLC 3.6.5 (ARM64/ARMv7 APK). It tries TCP and UDP with hardware and software decoding, bounds startup attempts, starts automatic return only when playback and video output are reported, and supports a draft URL video test and audio mute. Camera credentials remain in the Android Keystore vault and are not included in app error messages. Physical camera validation is required. LibVLC is provided by VideoLAN under its applicable LGPL license; see https://code.videolan.org/videolan/libvlcjni and https://www.videolan.org/legal.html for source and license information.
+
+## 3.7.3
+Defaults for new installs: São Paulo and Moscow, Monday–Friday 08:00–17:00, balanced columns. Explicit saved preferences are preserved. Camera buffering notifications no longer obscure already playing video. Layout editing uses a page-specific two-column schematic preview; shared modules retain a shared placement. Web preview is illustrative, not an exact device screenshot.
+
+## 3.7.4
+Four directly selectable panels: main, productivity, network, news/football. News and football default enabled on fresh installs; RSS defaults to Agência Brasil, football still requires a token. Existing explicit choices remain respected. Radar fixed to metropolitan São Paulo: map zoom 10 and regional zoom 8, native radar limited to 7 and overlaid at matching geographic coordinates; magnification does not add radar detail. Scrollbars show below-screen content. Browser preview distinguishes real visible layout and inactive modules, includes header and state-specific examples.
+
+## 3.8
+Corinthians is fixed; no token or login. ESPN website JSON endpoints are unofficial and may fail/change; scores and standings are unavailable rather than fabricated. G1 SP, G1 Mundo and ge default RSS feeds, round-robin sources with Corinthians headlines prioritized within each. Existing explicit feed overrides retained.
+
+Camera update: optional secondary URL, separate draft stream tests, single optional live mini in main dashboard, manually selected two-stream mosaic, mute, pinch zoom, JPEG through Android document picker and experimental ONVIF RelativeMove for explicitly configured same-camera private IPv4 endpoint and profile. HTTP permitted for LAN ONVIF only by app policy; WS-Security PasswordDigest uses RTSP credentials. No hardware verification. Miniature disabled by default; stops when not visible, in dialogs, mosaic or full-screen. Compact modes try hardware only to limit load. Existing debug signing remains until owner key is configured.
+
+## 3.8.1
+Restore the 3.7.4 camera editor: name, single RTSP URL, video test, save/delete. Remove secondary stream selection and ONVIF/PTZ implementation and controls. Existing encrypted camera entries remain readable; additional legacy fields are ignored and dropped on next save. Retain LibVLC, audio, snapshot, zoom, optional mini preview and optional two-camera mosaic, each using its own single URL. No change to camera device configuration. Physical testing pending.
+
+## 3.8.2
+Optional dashboards hidden independently; main retained for access. No network polling when network panel hidden. Local radar initially centered on Pirituba, wider Greater São Paulo option, landscape map. News filter defaults on using normalized headline keywords (not infallible). Corinthians calendar via team ID 874 and league fallback; ge headlines remain available independently. Four-digit temporary PIN with five attempts per 10-minute session, separate random 128-bit form token and on-device approval. HTTP trusted LAN only. Camera registration unchanged.
+
+## 3.9
+Weekly agenda and local occurrence skips (read-only calendar); task board with browser CRUD, priority and due date; persistent foreground Wi-Fi server on port 8765 after password setup, PBKDF2 salted password, 12-hour cookie session, CSRF token and rate limit, HTTP trusted private LAN only. No cloud/Windows agent. General settings still require confirmation on phone. Weekend module allowlist and idle low-brightness clock. Radar plays sampled historical observations, not future forecasts. Additional forecast warnings use Open-Meteo hourly gusts, temperature and weather codes, not official INMET warnings. Camera implementation unchanged. Physical tests pending.
+
+
+### 3.9.6
+
+- Alertas com card central responsivo, ícones vetoriais e ações personalizadas.
+- Categoria do lembrete configurável no celular e na interface web; lembretes anteriores mantêm categoria Geral.
+- Textos longos com rolagem interna; animação de entrada respeita a preferência existente.
+- Assinatura permanente obrigatória e dados anteriores preservados nas atualizações compatíveis.
+
+
+### 3.9.7
+- Radar consulta metadados sem cache ao abrir ou atualizar manualmente; mantém cache dos tiles por URL.
+- Última imagem por timestamp; animação de até 30 minutos relativos à imagem mais recente, até quatro quadros, começando pelo último.
+- Horário, idade e aviso de fonte atrasada; falha de consulta distingue mapa anterior.
+- Sem polling automático enquanto aberto.
+
+
+### 3.9.8
+- Radar atual continua RainViewer. Previsão +1h consulta LibreWXR e utiliza exclusivamente quadros futuros de radar.nowcast (até seis, com horário e horizonte exibidos).
+- Sem polling. Se a previsão falhar ou não houver horários futuros, mostra indisponibilidade, nunca substitui por histórico. Fontes e caráter experimental identificados na tela.
+- LibreWXR público: uso pessoal, melhor esforço, sem SLA. Dados via LibreWXR / NOAA RRQPE / ECMWF IFS / WRF-SMN, conforme região e disponibilidade. https://librewxr.net/terms.html
+- Testes unitários e teste de conectividade de catálogo e tile PNG na região de Pirituba pelo CI. Falha externa não impede build; observar resultado antes de afirmar disponibilidade.
