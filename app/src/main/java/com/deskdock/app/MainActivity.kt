@@ -1039,7 +1039,7 @@ class MainActivity : Activity() {
         scope.launch{
             try{val file=withContext(Dispatchers.IO){repo.download(release)};installUpdate(file)}
             catch(e:CancellationException){throw e}
-            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);AlertDialog.Builder(this@MainActivity).setTitle("Atualização não instalada").setMessage("O download ou a verificação falhou. APKs com assinatura diferente não são instalados.").setPositiveButton("Fechar",null).show()}
+            catch(e:Exception){HealthMonitor.record(this@MainActivity,"Atualização",e);AlertDialog.Builder(this@MainActivity).setTitle("Atualização não instalada").setMessage("Etapa que falhou: "+(e.message?.take(160) ?: e.javaClass.simpleName)+"\n\nNada foi alterado no app instalado. APKs com assinatura diferente nunca são instalados.").setPositiveButton("Fechar",null).show()}
             finally{updating=false}
         }
     }

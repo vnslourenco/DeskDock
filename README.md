@@ -106,3 +106,8 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - APK somente arm64-v8a (Poco F1 é 64 bits): cerca de metade do tamanho.
 - CI publica automaticamente um GitHub Release `vX.Y.Z` com `DeskDock-X.Y.Z.apk` quando a versão ainda não tem release. O atualizador do app (pacote, versão e assinatura verificados) instala por cima, mantendo os dados.
 - Verificação automática de atualização ao abrir o app, no máximo a cada 12 h; só mostra aviso se houver versão nova.
+
+
+### 3.13.1
+- Atualizador: no Android 9/10 a leitura da assinatura do APK baixado (`GET_SIGNING_CERTIFICATES`) pode vir vazia; agora usa a assinatura v1 presente no APK como alternativa, sem afrouxar a exigência de assinatura idêntica.
+- A mensagem de falha da atualização informa a etapa exata (download, leitura, pacote, versão ou assinatura).

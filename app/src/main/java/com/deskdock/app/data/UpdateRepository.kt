@@ -1,5 +1,6 @@
 package com.deskdock.app.data
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import org.json.JSONObject
@@ -45,27 +46,37 @@ class UpdateRepository(private val c:Context){
         try{
             var url=release.url
             for(i in 0..5){
-                val parsed=URL(url);require(parsed.protocol=="https" && parsed.host in listOf("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"))
+                val parsed=URL(url)
+                check(parsed.protocol=="https" && parsed.host in listOf("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com")){"Servidor de download não reconhecido: "+parsed.host}
                 conn=connect(url).apply{instanceFollowRedirects=false}
-                if(conn.responseCode in 300..399){url=URL(parsed,conn.getHeaderField("Location")).toString();conn.disconnect();conn=null;continue}
+                if(conn.responseCode in 300..399){url=URL(parsed,conn.getHeaderField("Location") ?: error("Redirecionamento sem destino")).toString();conn.disconnect();conn=null;continue}
                 break
             }
-            val active=conn ?: error("Redirecionamento inválido")
-            check(active.responseCode==200)
+            val active=conn ?: error("Redirecionamentos demais no download")
+            check(active.responseCode==200){"Download recusado pelo servidor (HTTP "+active.responseCode+")"}
             var total=0L
-            active.inputStream.use{input->tmp.outputStream().use{out->val buf=ByteArray(32768);while(true){val n=input.read(buf);if(n<0)break;total+=n;check(total<=release.size && total<=200_000_000);out.write(buf,0,n)}}}
-            check(total==release.size)
+            active.inputStream.use{input->tmp.outputStream().use{out->val buf=ByteArray(32768);while(true){val n=input.read(buf);if(n<0)break;total+=n;check(total<=release.size && total<=200_000_000){"Arquivo maior que o anunciado"};out.write(buf,0,n)}}}
+            check(total==release.size){"Download incompleto ("+total/1_000_000+" de "+release.size/1_000_000+" MB)"}
             val pm=c.packageManager
             val flag=if(Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
             val installed=pm.getPackageInfo(c.packageName,flag)
-            val incoming=pm.getPackageArchiveInfo(tmp.absolutePath,flag) ?: error("APK inválido")
-            check(incoming.packageName==c.packageName)
+            val incoming=pm.getPackageArchiveInfo(tmp.absolutePath,flag) ?: error("O APK baixado não pôde ser lido pelo Android")
+            check(incoming.packageName==c.packageName){"O APK baixado é de outro aplicativo"}
             val old=if(Build.VERSION.SDK_INT>=28)installed.longVersionCode else installed.versionCode.toLong()
             val next=if(Build.VERSION.SDK_INT>=28)incoming.longVersionCode else incoming.versionCode.toLong()
-            check(next>old)
-            fun signatures(info:android.content.pm.PackageInfo)=
-                (if(Build.VERSION.SDK_INT>=28)info.signingInfo?.apkContentsSigners else info.signatures)?.map{it.toCharsString()}?.toSet().orEmpty()
-            val expected=signatures(installed);check(expected.isNotEmpty() && expected==signatures(incoming)){"A assinatura não corresponde à instalação atual"}
+            check(next>old){"A versão baixada não é mais nova que a instalada"}
+            @Suppress("DEPRECATION")
+            fun legacy(info:PackageInfo?)=info?.signatures?.map{it.toCharsString()}?.toSet().orEmpty()
+            fun modern(info:PackageInfo?)=if(Build.VERSION.SDK_INT>=28)info?.signingInfo?.apkContentsSigners?.map{it.toCharsString()}?.toSet().orEmpty() else legacy(info)
+            // 3.13.1: no Android 9/10, getPackageArchiveInfo costuma devolver signingInfo vazio para APK baixado.
+            // Nesses casos lê a assinatura v1 (GET_SIGNATURES), presente no APK, em vez de recusar a atualização.
+            @Suppress("DEPRECATION")
+            val expected=modern(installed).ifEmpty{legacy(pm.getPackageInfo(c.packageName,PackageManager.GET_SIGNATURES))}
+            @Suppress("DEPRECATION")
+            val actual=modern(incoming).ifEmpty{legacy(pm.getPackageArchiveInfo(tmp.absolutePath,PackageManager.GET_SIGNATURES))}
+            check(expected.isNotEmpty()){"Não foi possível ler a assinatura do app instalado"}
+            check(actual.isNotEmpty()){"Não foi possível ler a assinatura do APK baixado"}
+            check(expected==actual){"A assinatura do APK baixado é diferente da instalada"}
             file.delete();check(tmp.renameTo(file));return file
         }finally{conn?.disconnect();tmp.delete()}
     }
