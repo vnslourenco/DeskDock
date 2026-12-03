@@ -69,7 +69,7 @@ class DockView(context: Context) : FrameLayout(context) {
     fun setPage(index:Int){if(requestedPage!=index){requestedPage=index;redraw()}}
     private fun redraw(){lastState?.let{s->lastSettings?.let{render(s,it,false,true)}}}
     private var timerText:TextView?=null
-    private var timerValue="Pronto · toque para iniciar"
+    private var timerValue="Pronto"
     fun updateTimer(value:String) { timerValue=value; if(timerText?.text?.toString()!=value) timerText?.text=value }
     private val locale = Locale("pt", "BR")
     private val zone get() = ZoneId.systemDefault()
@@ -129,10 +129,17 @@ class DockView(context: Context) : FrameLayout(context) {
         parent.addView(child, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, weight).apply { marginEnd = dp(margin) })
     }
     private fun hydrationPanel(parent:LinearLayout){
-        val c=card(parent);add(c,heading("HIDRATAÇÃO"));add(c,label(water.today.toString()+" / "+water.goal+" ml",24f,foreground,true),6)
-        val progress=ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply{max=water.goal;this.progress=water.today.coerceAtMost(water.goal);progressTintList=ColorStateList.valueOf(accent)};add(c,progress,6)
-        val actions=row();listOf(200,300,500).forEach{ml->weighted(actions,action("+$ml"){onWaterAdd?.invoke(ml)},1f,3)};add(c,actions,6)
-        add(c,action("Histórico / outro volume"){onWaterHistory?.invoke()},5)
+        val c=card(parent)
+        val pct=if(water.goal>0)(water.today*100/water.goal) else 0
+        val top=row();weighted(top,heading("HIDRATAÇÃO"),1f);top.addView(heading(pct.coerceAtMost(999).toString()+"%"));add(c,top)
+        val value=row().apply{gravity=Gravity.BOTTOM;setPadding(0,dp(6),0,0)}
+        value.addView(label(water.today.toString(),26f,foreground).font("sans-serif-light"))
+        value.addView(label(" / "+water.goal+" ml",13f,muted).apply{setPadding(0,0,0,dp(4))})
+        add(c,value)
+        add(c,bar(pct,if(pct>=100)Color.rgb(125,189,250) else accent,6),8)
+        val actions=row();listOf(200,300,500).forEach{ml->weighted(actions,action("+$ml ml"){onWaterAdd?.invoke(ml)},1f,6)};add(c,actions,10)
+        add(c,label("Toque no cartão para histórico e outro volume",10.5f,labelColor),8)
+        c.setOnClickListener{onWaterHistory?.invoke()}
     }
     private fun heading(value: String) = label(value, 10f, labelColor, true).apply { letterSpacing = .08f }
     private fun card(parent: LinearLayout, tint: Int = panel): LinearLayout = column().apply {
@@ -320,7 +327,7 @@ class DockView(context: Context) : FrameLayout(context) {
             moduleScale = (prefs.sizes[module] ?: 100) / 100f
             when(module) {
                 DockModule.CLOCK -> {
-                    add(parent,label(time.format(DateTimeFormatter.ofPattern("HH:mm")),if(focused) 60f else 78f,foreground).font("sans-serif-light").apply { letterSpacing = -.02f })
+                    add(parent,label(time.format(DateTimeFormatter.ofPattern("HH:mm")),if(focused) 60f else if(page!=0) 56f else 78f,foreground).font("sans-serif-light").apply { letterSpacing = -.02f })
                     add(parent,label(time.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM",locale)).replaceFirstChar { it.uppercase(locale) },if(focused) 13.5f else 15f,foreground).font("sans-serif-medium"),6)
                     if(prefs.holidays) {
                         val holiday=WorkSchedule.holiday(time.toLocalDate(),prefs.spHolidays)
@@ -413,43 +420,90 @@ class DockView(context: Context) : FrameLayout(context) {
             body.animate().alpha(1f).setDuration(220).start()
         } else if(!prefs.animations) { body.animate().cancel(); body.alpha = 1f }
     }
+    private fun categoryColor(key: String) = when (com.deskdock.app.util.ReminderCategory.from(key)) {
+        com.deskdock.app.util.ReminderCategory.MEDICINE -> Color.rgb(193,169,247)
+        com.deskdock.app.util.ReminderCategory.WATER -> Color.rgb(125,189,250)
+        com.deskdock.app.util.ReminderCategory.MEETING -> amber
+        com.deskdock.app.util.ReminderCategory.BREAK -> coral
+        com.deskdock.app.util.ReminderCategory.TASK -> accent
+        else -> labelColor
+    }
     private fun taskPanel(parent:LinearLayout){
-        val c=card(parent);add(c,heading("TAREFAS"))
+        val c=card(parent)
         val pending=com.deskdock.app.data.TaskStore.ordered(tasks).filter{!it.done}
-        add(c,label(pending.size.toString()+" pendentes · "+tasks.count{it.done}+" concluídas",13f,muted),5)
-        pending.take(5).forEach{t->add(c,label(t.title+(if(t.priority==2)" · Alta" else "")+(if(t.due.isNotBlank())" · "+t.due else ""),15f,foreground),5)}
-        add(c,action("Gerenciar tarefas"){onTasksRequested?.invoke()},6)
+        val top=row();weighted(top,heading("TAREFAS"),1f);top.addView(heading(pending.size.toString()+" PENDENTES · "+tasks.count{it.done}+" CONCLUÍDAS"));add(c,top)
+        val today=java.time.LocalDate.now(zone).toString()
+        if(pending.isEmpty())add(c,label("Nenhuma tarefa pendente",14f,muted),7)
+        pending.take(6).forEach{t->
+            val r=row().apply{setPadding(0,dp(5),0,dp(5))}
+            r.addView(dot(when(t.priority){2->coral;1->accent;else->labelColor},7))
+            weighted(r,label(t.title,13.5f,foreground,t.priority==2).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END},1f)
+            if(t.due.isNotBlank()){
+                val late=t.due<today
+                val text=when{t.due==today->"hoje";late->"venceu "+t.due.substring(8,10)+"/"+t.due.substring(5,7);else->t.due.substring(8,10)+"/"+t.due.substring(5,7)}
+                r.addView(label(text,11f,if(late)amber else if(t.due==today)accent else muted,late||t.due==today).apply{setPadding(dp(8),0,0,0)})
+            }
+            add(c,r,2)
+        }
+        if(pending.size>6)add(c,label("Mais "+(pending.size-6)+" pendentes",11f,labelColor),4)
+        add(c,action("Gerenciar tarefas"){onTasksRequested?.invoke()},8)
     }
     private fun weekPanel(parent:LinearLayout,s:DashboardState){
-        val c=card(parent);add(c,heading("AGENDA SEMANAL"))
+        val c=card(parent)
+        val top=row();weighted(top,heading("SEMANA"),1f);top.addView(heading(s.weekEvents.size.toString()+" COMPROMISSOS"));add(c,top)
         val date=Instant.ofEpochMilli(s.now).atZone(zone).toLocalDate()
-        for(i in 0..6){
+        val counts=(0..6).map{i->
             val d=date.plusDays(i.toLong());val start=d.atStartOfDay(zone).toInstant().toEpochMilli();val end=d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val count=s.weekEvents.count{DashboardLayout.overlaps(it.startMillis,it.endMillis,start,end)}
-            add(c,label(d.format(DateTimeFormatter.ofPattern("EEE dd/MM"))+" · "+count+" compromissos",13f,foreground),4)
+            d to s.weekEvents.count{DashboardLayout.overlaps(it.startMillis,it.endMillis,start,end)}
         }
-        add(c,action("Ver semana / ignoradas"){onWeekRequested?.invoke()},6)
+        val max=counts.maxOf{it.second}.coerceAtLeast(4)
+        counts.forEachIndexed{i,(d,n)->
+            val r=row().apply{setPadding(0,dp(4),0,dp(4))}
+            r.addView(label(d.format(DateTimeFormatter.ofPattern("EEE dd",locale)).replace(".",""),12f,if(i==0)foreground else muted,i==0),LinearLayout.LayoutParams(dp(58),-2))
+            weighted(r,bar(n*100/max,if(i==0)accent else Color.rgb(74,94,122),6),1f)
+            r.addView(label(if(n==0)"—" else n.toString(),12f,if(n==0)labelColor else foreground,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(dp(28),-2))
+            add(c,r)
+        }
+        add(c,action("Ver semana e ignoradas"){onWeekRequested?.invoke()},8)
     }
     private fun world(parent:LinearLayout,now:Long){
-        val c=card(parent);add(c,heading("RELÓGIOS INTERNACIONAIS"))
-        if(zones.isEmpty())add(c,label("Toque para adicionar cidades",15f,muted),5)
+        val c=card(parent)
+        add(c,heading("RELÓGIOS INTERNACIONAIS"))
+        if(zones.isEmpty())add(c,label("Toque para adicionar cidades",14f,muted),6)
+        val instant=Instant.ofEpochMilli(now)
+        val localOffset=zone.rules.getOffset(instant).totalSeconds
         zones.forEach{id->runCatching{
-            val t=Instant.ofEpochMilli(now).atZone(ZoneId.of(id));val line=row()
-            val city=ProductivityLogic.city(id)
-            weighted(line,label(city+" · "+t.format(DateTimeFormatter.ofPattern("dd/MM")),13f,muted),1f)
-            line.addView(label(t.format(DateTimeFormatter.ofPattern("HH:mm")),23f,foreground,true));add(c,line,7)
+            val z=ZoneId.of(id);val t=instant.atZone(z)
+            val diff=(z.rules.getOffset(instant).totalSeconds-localOffset)/60
+            val rel=when{diff==0->"mesmo horário";else->(if(diff>0)"+" else "−")+(kotlin.math.abs(diff)/60)+(if(kotlin.math.abs(diff)%60!=0)":"+String.format(locale,"%02d",kotlin.math.abs(diff)%60) else "")+" h"}
+            val line=row().apply{setPadding(0,dp(6),0,dp(4))}
+            val name=column()
+            name.addView(label(ProductivityLogic.city(id),13.5f,foreground).font("sans-serif-medium"))
+            name.addView(label(t.format(DateTimeFormatter.ofPattern("EEE dd/MM",locale)).replace(".","")+" · "+rel,10.5f,labelColor).apply{setPadding(0,dp(2),0,0)})
+            weighted(line,name,1f)
+            line.addView(label(t.format(DateTimeFormatter.ofPattern("HH:mm")),24f,foreground).font("sans-serif-light"))
+            add(c,line,2)
         }}
         c.setOnClickListener{onWorldRequested?.invoke()}
     }
     private fun notePanel(parent:LinearLayout,now:Long){
-        val c=card(parent);add(c,heading("ANOTAÇÕES E LEMBRETES"))
-        if(notes.isEmpty())add(c,label("Toque para adicionar",15f,muted),5)
+        val c=card(parent)
+        val top=row();weighted(top,heading("LEMBRETES E ANOTAÇÕES"),1f);if(notes.isNotEmpty())top.addView(heading(notes.size.toString()));add(c,top)
+        if(notes.isEmpty())add(c,label("Toque para adicionar",14f,muted),6)
         notes.take(6).forEach{n->
-            add(c,label(n.text,16f,foreground,true),7)
-            if(n.due>0){val whenText=Instant.ofEpochMilli(n.due).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
-                add(c,label((if(n.pendingAt>0)"Pendente · " else if(n.notified)"Encerrado · " else "Programado · ")+com.deskdock.app.util.ReminderCategory.from(n.category).label+" · "+whenText,12f,if(n.due<=now)Color.rgb(245,174,112) else muted),3)}
+            val r=row().apply{gravity=Gravity.TOP;setPadding(0,dp(5),0,dp(4))}
+            r.addView(dot(categoryColor(n.category),7).apply{(layoutParams as LinearLayout.LayoutParams).topMargin=dp(5)})
+            val text=column()
+            text.addView(label(n.text,13.5f,foreground).font("sans-serif-medium").apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END})
+            if(n.due>0){
+                val whenText=Instant.ofEpochMilli(n.due).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+                val state=if(n.pendingAt>0)"Pendente" else if(n.notified)"Encerrado" else "Programado"
+                text.addView(label(state+" · "+com.deskdock.app.util.ReminderCategory.from(n.category).label+" · "+whenText,10.5f,if(n.pendingAt>0 || (n.due<=now && !n.notified))amber else labelColor).apply{setPadding(0,dp(2),0,0)})
+            }
+            weighted(r,text,1f)
+            add(c,r,2)
         }
-        if(notes.size>6)add(c,label("Mais "+(notes.size-6)+" · toque para gerenciar",12f,muted),6)
+        if(notes.size>6)add(c,label("Mais "+(notes.size-6)+" · toque para gerenciar",11f,labelColor),4)
         c.setOnClickListener{onNotesRequested?.invoke()}
     }
     private fun work(parent:LinearLayout,prefs:DockSettings,time:java.time.ZonedDateTime){
@@ -467,23 +521,36 @@ class DockView(context: Context) : FrameLayout(context) {
         add(c,bar(w.percent,accent,6).apply{contentDescription=w.percent.toString()+"% do expediente"},8)
         add(c,label(String.format(locale,"%02d:00 – %02d:00",prefs.start,prefs.end)+" · "+(if(prefs.weekendsOff)"seg a sex" else "todos os dias"),11f,muted),6)
     }
+    private fun signalBars(rssi:Int?):LinearLayout = row().apply{
+        gravity=Gravity.BOTTOM
+        val level=when{rssi==null->0;rssi>=-55->4;rssi>=-67->3;rssi>=-75->2;else->1}
+        (1..4).forEach{i->addView(View(context).apply{background=color(if(i<=level)accent else track,1)},LinearLayout.LayoutParams(dp(4),dp(3+i*3)).apply{marginEnd=dp(2)})}
+    }
     private fun network(parent:LinearLayout,prefs:DockSettings,now:Long){
-        val c=card(parent);add(c,heading("CONECTIVIDADE"))
+        val c=card(parent)
+        add(c,heading("CONECTIVIDADE"))
         val h=info.network;val n=h.current
-        if(n==null){add(c,label("Aguardando medição",15f,muted),5)}
-        else{
-            val stale=now-n.at>90_000
-            if(prefs.network){
-                add(c,label(if(n.validated)"Internet conectada" else "Sem internet validada",18f,if(n.validated)accent else Color.rgb(245,151,122),true),5)
-                add(c,label(n.latency?.let{"$it ms · resposta HTTPS"} ?: "Latência indisponível",17f,foreground),4)
-                add(c,label("Quedas observadas: "+h.outages.size+(h.downSince?.let{" · sem conexão há "+Agenda.duration(now-it)} ?: ""),12f,muted),4)
-            }
-            if(prefs.wifi){
-                val strength=n.rssi?.let{when{it>=-55->"Excelente";it>=-67->"Boa";it>=-75->"Regular";else->"Fraca"}}
-                add(c,label(if(!n.wifi)"Wi-Fi não ativo" else n.rssi?.let{"Wi-Fi · $it dBm · "+strength} ?: "Wi-Fi · sinal indisponível",15f,foreground),5)
-            }
-            if(stale)add(c,label("Última amostra desatualizada",11f,muted),4)
+        if(n==null){add(c,label("Aguardando medição",14f,muted),6);c.setOnClickListener{onNetworkRequested?.invoke()};return}
+        if(prefs.network){
+            val ok=n.validated
+            val status=row().apply{setPadding(0,dp(8),0,0)}
+            status.addView(dot(if(ok)accent else coral,9))
+            status.addView(label(if(ok)"Internet conectada" else "Sem internet validada",17f,if(ok)foreground else coral).font("sans-serif-medium"))
+            add(c,status)
+            val latency=row().apply{gravity=Gravity.BOTTOM;setPadding(0,dp(8),0,0)}
+            latency.addView(label(n.latency?.toString() ?: "—",34f,foreground).font("sans-serif-light"))
+            latency.addView(label(if(n.latency!=null)" ms · resposta HTTPS" else " latência indisponível",12f,muted).apply{setPadding(dp(4),0,0,dp(5))})
+            add(c,latency)
+            add(c,label("Quedas observadas: "+h.outages.size+(h.downSince?.let{" · sem conexão há "+Agenda.duration(now-it)} ?: "")+(h.outages.lastOrNull()?.let{" · última "+stamp(it.first)} ?: ""),11.5f,if(h.downSince!=null)coral else muted),6)
         }
+        if(prefs.wifi){
+            val wifi=row().apply{setPadding(0,dp(10),0,0)}
+            wifi.addView(signalBars(if(n.wifi)n.rssi else null))
+            val strength=n.rssi?.let{when{it>=-55->"Excelente";it>=-67->"Boa";it>=-75->"Regular";else->"Fraca"}}
+            wifi.addView(label(if(!n.wifi)"Wi-Fi não ativo" else n.rssi?.let{"Wi-Fi · $it dBm · "+strength} ?: "Wi-Fi · sinal indisponível",13.5f,foreground).apply{setPadding(dp(8),0,0,0)})
+            add(c,wifi)
+        }
+        add(c,label(if(now-n.at>90_000)"Última amostra desatualizada · "+stamp(n.at) else "Medido às "+stamp(n.at)+" · toque para ver o histórico",10.5f,if(now-n.at>90_000)amber else labelColor),9)
         c.setOnClickListener{onNetworkRequested?.invoke()}
     }
     private fun ago(at:Long,now:Long):String{
@@ -601,7 +668,8 @@ class DockView(context: Context) : FrameLayout(context) {
     private fun timer(parent:LinearLayout) {
         val c=card(parent)
         add(c,heading("TEMPORIZADOR"))
-        timerText=label(timerValue,23f,foreground,true).also{add(c,it,5)}
+        timerText=label(timerValue,26f,foreground).font("sans-serif-light").also{add(c,it,6)}
+        add(c,label("Toque para iniciar, pausar ou cancelar",10.5f,labelColor),6)
         c.setOnClickListener{onTimerRequested?.invoke()}
     }
     private fun degree(value: Int?) = value?.let { "$it°" } ?: "—"

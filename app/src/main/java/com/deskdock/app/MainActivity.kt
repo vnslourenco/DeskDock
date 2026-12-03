@@ -387,7 +387,7 @@ class MainActivity : Activity() {
             remaining>0 -> ExtraLogic.timerLabel(remaining)
             paused>0 -> ExtraLogic.timerLabel(paused)+" · pausado"
             prefs.getBoolean("timer_finished",false) -> "Tempo encerrado"
-            else -> "Pronto · toque para iniciar"
+            else -> "Pronto"
         }
         dashboard.updateTimer(value)
     }
@@ -436,15 +436,26 @@ class MainActivity : Activity() {
         radarDialog?.dismiss()
         stopMini()
         val dialog=android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar_Fullscreen)
-        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(10,14,20))}
-        val toolbar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(8,0,8,0)}
-        val caption=TextView(this).apply{setTextColor(Color.WHITE);textSize=12f;gravity=Gravity.CENTER_VERTICAL;text="Radar · carregando…";maxLines=2}
-        toolbar.addView(caption,LinearLayout.LayoutParams(0,-2,1f))
+        // 3.15: tela do radar no visual do painel (barra compacta, seletores segmentados, indicador de quadros).
+        fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
+        val fg=Color.rgb(236,239,244);val mutedColor=Color.rgb(154,166,180);val strokeColor=Color.rgb(28,36,48);val panelColor=Color.rgb(14,19,26);val accentColor=Color.rgb(141,180,232)
+        fun shape(fill:Int,r:Int,line:Int?=null)=android.graphics.drawable.GradientDrawable().apply{setColor(fill);cornerRadius=dp(r).toFloat();if(line!=null)setStroke(dp(1),line)}
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(5,7,10))}
+        val toolbar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(8),dp(10),dp(8))}
+        val titleBox=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        titleBox.addView(TextView(this).apply{text="Radar de chuva";textSize=15f;setTextColor(fg);typeface=android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)})
+        val caption=TextView(this).apply{setTextColor(Color.WHITE);textSize=11.5f;text="Carregando…";maxLines=2;setPadding(0,dp(2),0,0)}
+        titleBox.addView(caption)
+        toolbar.addView(titleBox,LinearLayout.LayoutParams(0,-2,1f))
         val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setBackgroundColor(Color.BLACK);contentDescription="Mapa de chuva de Pirituba ou Grande São Paulo"}
-        val credit=TextView(this).apply{setTextColor(Color.LTGRAY);textSize=10f;text="RainViewer · © OpenStreetMap contributors";gravity=Gravity.CENTER;setPadding(4,3,4,3);setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
+        val bottom=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(6),dp(14),dp(7))}
+        val dots=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        val credit=TextView(this).apply{setTextColor(mutedColor);textSize=10f;text="RainViewer · © OpenStreetMap contributors";gravity=Gravity.END;setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rainviewer.com/")))}}}
+        bottom.addView(dots,LinearLayout.LayoutParams(-2,-2))
+        bottom.addView(credit,LinearLayout.LayoutParams(0,-2,1f))
         body.addView(toolbar,LinearLayout.LayoutParams(-1,-2))
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
-        body.addView(credit,LinearLayout.LayoutParams(-1,-2))
+        body.addView(bottom,LinearLayout.LayoutParams(-1,-2))
         dialog.setContentView(body)
         var job:Job?=null;var animation:Job?=null;var frames:List<RadarRepository.Frame> = emptyList();var zoom=RadarViewport.LOCAL;var generation=0;var animated=false;var cursor=0;var displayedZoom=zoom;var loadedAnimation=false;var failed=false
         fun showFrame(){
@@ -462,6 +473,8 @@ class MainActivity : Activity() {
                 (if(stale && !future)" · fonte atrasada" else "")+(if(failed)" · falha na consulta" else "")
             credit.text=if(future)"Previsão experimental: LibreWXR · NOAA RRQPE / ECMWF / WRF-SMN · © OpenStreetMap" else "RainViewer · © OpenStreetMap contributors"
             credit.setOnClickListener{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(if(future)"https://librewxr.net/" else "https://www.rainviewer.com/")))}}
+            dots.removeAllViews()
+            if(frames.size>1)frames.indices.forEach{i->dots.addView(View(this).apply{background=shape(if(i==cursor)accentColor else Color.rgb(42,52,66),3)},LinearLayout.LayoutParams(dp(if(i==cursor)16 else 7),dp(6)).apply{marginEnd=dp(4)})}
         }
         fun play(){
             animation?.cancel();animation=null
@@ -485,15 +498,26 @@ class MainActivity : Activity() {
                 finally{fresh.forEach{it.bitmap.recycle()}}
             }
         }
-        fun control(title:String,action:()->Unit){
-            toolbar.addView(Button(this).apply{text=title;isAllCaps=false;textSize=11f;minHeight=0;minimumHeight=0;setPadding(12,5,12,5);setOnClickListener{action()}},LinearLayout.LayoutParams(-2,-2))
+        fun pill(text:String,action:()->Unit)=TextView(this).apply{
+            this.text=text;textSize=12f;gravity=Gravity.CENTER;setPadding(dp(11),dp(7),dp(11),dp(7));isClickable=true;isFocusable=true;setOnClickListener{action()}
         }
-        control("Pirituba"){zoom=RadarViewport.LOCAL;fetch()}
-        control("Grande SP"){zoom=RadarViewport.REGION;fetch()}
-        control("Radar atual"){animated=false;fetch()}
-        control("Previsão +1h"){animated=true;fetch()}
-        control("Atualizar"){fetch()}
-        control("Fechar"){dialog.dismiss()}
+        fun segmented(vararg items:Pair<String,()->Unit>):List<TextView>{
+            val box=LinearLayout(this).apply{background=shape(panelColor,9,strokeColor);setPadding(dp(3),dp(3),dp(3),dp(3))}
+            val views=items.map{(t,a)->pill(t,a).also{box.addView(it)}}
+            toolbar.addView(box,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
+            return views
+        }
+        fun mark(views:List<TextView>,index:Int)=views.forEachIndexed{i,v->v.background=if(i==index)shape(Color.rgb(30,42,58),6) else null;v.setTextColor(if(i==index)fg else mutedColor)}
+        lateinit var area:List<TextView>;lateinit var mode:List<TextView>
+        area=segmented("Pirituba" to {zoom=RadarViewport.LOCAL;mark(area,0);fetch()},"Grande SP" to {zoom=RadarViewport.REGION;mark(area,1);fetch()})
+        mode=segmented("Radar atual" to {animated=false;mark(mode,0);fetch()},"Previsão +1h" to {animated=true;mark(mode,1);fetch()})
+        mark(area,0);mark(mode,0)
+        fun iconButton(res:Int,description:String,action:()->Unit)=toolbar.addView(FrameLayout(this).apply{
+            background=shape(panelColor,9,strokeColor);contentDescription=description;isClickable=true;isFocusable=true;setOnClickListener{action()}
+            addView(ImageView(this@MainActivity).apply{setImageResource(res);imageTintList=android.content.res.ColorStateList.valueOf(Color.rgb(201,210,221))},FrameLayout.LayoutParams(dp(17),dp(17),Gravity.CENTER))
+        },LinearLayout.LayoutParams(dp(40),dp(36)).apply{marginStart=dp(8)})
+        iconButton(R.drawable.ic_dd_refresh,"Atualizar radar"){fetch()}
+        iconButton(R.drawable.ic_dd_close,"Fechar radar"){dialog.dismiss()}
         dialog.setOnDismissListener{generation++;job?.cancel();animation?.cancel();image.setImageDrawable(null);frames.forEach{it.bitmap.recycle()};frames=emptyList();if(radarDialog===dialog)radarDialog=null;dashboard.post{syncMini()}}
         radarDialog=dialog
         dialog.show()

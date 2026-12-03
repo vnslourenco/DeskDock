@@ -3,6 +3,7 @@ package com.deskdock.app.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.view.TextureView
 import android.view.ViewGroup
 import android.view.ScaleGestureDetector
@@ -30,23 +31,27 @@ class CameraSession(context:Context,private val compact:Boolean=false,private va
     private var zoom=1f
     private val handler=Handler(Looper.getMainLooper())
     private val layout=VLCVideoLayout(context)
+    // 3.15: controles e mensagens no visual do painel (pílulas translúcidas, cartão de status arredondado).
+    private fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
+    private fun pill(fill:Int,radius:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(radius).toFloat();setStroke(dp(1),Color.argb(70,201,210,221))}
     private val status=TextView(context).apply{
-        gravity=Gravity.CENTER;textSize=18f;setTextColor(Color.WHITE)
-        setPadding(24,12,24,12);setBackgroundColor(Color.argb(220,16,22,30))
+        gravity=Gravity.CENTER;textSize=if(compact)13f else 15f;setTextColor(Color.rgb(236,239,244));setLineSpacing(0f,1.15f)
+        setPadding(dp(18),dp(12),dp(18),dp(12));background=pill(Color.argb(225,14,19,26),12)
     }
     private fun button(title:String,action:()->Unit)=TextView(context).apply{
-        text=title;textSize=13f;gravity=Gravity.CENTER;setTextColor(Color.WHITE)
-        setPadding(12,8,12,8);setBackgroundColor(Color.argb(220,16,22,30));setOnClickListener{action()}
+        text=title;textSize=13f;gravity=Gravity.CENTER;setTextColor(Color.rgb(236,239,244));minHeight=dp(38)
+        setPadding(dp(14),dp(8),dp(14),dp(8));background=pill(Color.argb(205,14,19,26),19);isClickable=true;isFocusable=true;setOnClickListener{action()}
     }
     private val retryButton=button("Tentar novamente"){if(active)startAttempts()}
     private val audioButton=button("Som: desligado"){muted=!muted;applyVolume()}
-    private val close=button("Fechar ×"){stopSession()}
+    private val close=button("Fechar"){stopSession()}
     private val snapshotButton=button("Foto"){val bitmap=snapshot();if(bitmap!=null)onSnapshot?.invoke(bitmap) else onNotice?.invoke("Vídeo ainda não disponível")}
     private val zoomButton=button("Zoom 1×"){setZoom(1f)}
     private val detector=ScaleGestureDetector(context,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){override fun onScale(d:ScaleGestureDetector):Boolean{setZoom((zoom*d.scaleFactor).coerceIn(1f,4f));return true}})
     private val controls=LinearLayout(context).apply{
         orientation=LinearLayout.HORIZONTAL;gravity=Gravity.END
-        addView(retryButton);addView(snapshotButton);addView(zoomButton);addView(audioButton);addView(close)
+        setPadding(dp(10),dp(10),dp(10),dp(10))
+        listOf(retryButton,snapshotButton,zoomButton,audioButton,close).forEach{addView(it,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})}
     }
     private var lib:LibVLC?=null
     private var player:MediaPlayer?=null
@@ -69,7 +74,7 @@ class CameraSession(context:Context,private val compact:Boolean=false,private va
     init{
         setBackgroundColor(Color.BLACK);visibility=GONE;elevation=20f
         addView(layout,LayoutParams(-1,-1))
-        addView(status,LayoutParams(-1,-2,Gravity.CENTER))
+        addView(status,LayoutParams(-2,-2,Gravity.CENTER).apply{leftMargin=dp(24);rightMargin=dp(24)})
         val bar=android.widget.HorizontalScrollView(context).apply{isHorizontalScrollBarEnabled=false;addView(controls)}
         addView(bar,LayoutParams(-1,-2,Gravity.TOP or Gravity.END))
         bar.visibility=if(compact)GONE else VISIBLE
