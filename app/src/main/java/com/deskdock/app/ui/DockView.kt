@@ -370,7 +370,7 @@ class DockView(context: Context) : FrameLayout(context) {
             val common=listOf(prefs,foreground,muted,panel,accent)
             val data:List<Any?> = when(module){
                 DockModule.CLOCK -> listOf(s.now/60_000,focused,zones,page)
-                DockModule.WEATHER -> listOf(current.weather,current.weatherStatus,current.location,current.weather?.let{s.now-it.updatedAtMillis>45*60_000L},current.weather?.let{ExtraLogic.heavyRain(it.hourly,s.now)})
+                DockModule.WEATHER -> listOf(current.rainSoon,current.rainSoon?.let{s.now/60_000},current.weather,current.weatherStatus,current.location,current.weather?.let{s.now-it.updatedAtMillis>45*60_000L},current.weather?.let{ExtraLogic.heavyRain(it.hourly,s.now)})
                 DockModule.FORECAST -> listOf(current.weather,dailyPage)
                 DockModule.AGENDA -> listOf(current.events,current.tomorrowEvents,current.calendar.loading,current.calendar.error,current.calendar.updated!=null,if(current.calendar.error!=null)current.calendar.updated else null,current.calendarSource,validDate,focused,s.now/60_000,current.weekEvents)
                 DockModule.FX -> listOf(current.exchange,current.exchangeStatus,current.exchange?.let{s.now-it.sourceMillis>30*60_000L})
@@ -740,6 +740,18 @@ class DockView(context: Context) : FrameLayout(context) {
                 alert.addView(icon(R.drawable.ic_dd_warning,13,tone))
                 weighted(alert,label("Chuva forte prevista · " + warning.hour,11f,tone,true).apply { setPadding(dp(6),0,0,0) },1f)
                 add(c,alert,7)
+            }
+        }
+        // 3.17: chuva prevista no ponto do painel (nowcast). Toque abre o radar.
+        val soon = s.rainSoon
+        if (prefs.nowcastAlert && soon?.minutes != null && soon.error == null) {
+            val left = soon.minutes - ((s.now - soon.checkedAt) / 60_000L).toInt()
+            if (left > -30) {
+                val tone = Color.rgb(157,196,247)
+                val chip = row().apply { background = color(Color.rgb(20,32,50),8); setPadding(dp(8),dp(6),dp(8),dp(6)); isClickable = true; contentDescription = "Abrir radar"; setOnClickListener { onRadarRequested?.invoke() } }
+                chip.addView(icon(R.drawable.wx_rain,14))
+                weighted(chip,label((if (left <= 5) "Chuva chegando" else "Chuva em ~$left min") + (soon.intensity?.let { " · $it" } ?: ""),11f,tone,true).apply { setPadding(dp(6),0,0,0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END },1f)
+                add(c,chip,7)
             }
         }
     }

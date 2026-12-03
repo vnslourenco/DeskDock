@@ -131,3 +131,11 @@ Weekly agenda and local occurrence skips (read-only calendar); task board with b
 - Backup completo (`DeskDock-backup`, schema 1): configurações, layout, relógios, fontes RSS, tarefas, lembretes, reuniões ignoradas e hidratação. Não inclui câmeras, senha web, sessões, histórico de energia nem de falhas.
 - Pelo PC: página Backup no navegador para baixar e restaurar; a restauração exige aprovação no celular. No app: Ajustes → Backup e atualização. Arquivos antigos só de configurações (`DeskDock-settings`) continuam aceitos.
 - Na restauração, lembretes únicos já vencidos ficam encerrados e recorrentes vão para a próxima ocorrência, para não disparar alertas antigos de uma vez.
+
+
+### 3.17.0
+- Chuva na próxima hora: a cada 15 min, enquanto o painel está aberto, lê o nowcast LibreWXR num raio de ~2 km do ponto do painel (Pirituba ou localização do Android). Mostra "Chuva em ~X min" no cartão do clima e notifica uma vez por episódio. Experimental, intensidade aproximada pela cor, não é alerta oficial.
+- Resumo de fim de expediente (até 2 h após o fim, em dia útil): agenda de amanhã, tarefas pendentes, lembretes de amanhã e clima de amanhã. O botão Resumo mostra o resumo da manhã ou da tarde conforme o horário.
+- Notificações do Corinthians: início do jogo, gols (placar atualizado a cada minuto durante o jogo) e fim de jogo.
+- Modo reunião: durante reunião em andamento, notificações de chuva e futebol chegam sem som, o resumo da tarde espera a reunião acabar e o lembrete de hidratação continua pausado.
+- Novas opções: "Aviso de chuva na próxima hora", "Resumo no fim do expediente" e "Notificações do Corinthians" (app e navegador).

@@ -146,7 +146,7 @@ class MainActivity : Activity() {
             onRadarRequested = { showRadar() }
             onTimerRequested = { timerMenu() }
             onHolidaysRequested = { holidayCalendar() }
-            onBriefRequested={showMorningBrief()};onWeekRequested={weeklyAgenda()};onTasksRequested={taskMenu()};onSkipRequested={event->confirmSkip(event)};onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false);syncMini()}
+            onBriefRequested={showBrief()};onWeekRequested={weeklyAgenda()};onTasksRequested={taskMenu()};onSkipRequested={event->confirmSkip(event)};onWorldRequested={worldSettings()};onNotesRequested={notesMenu()};onNetworkRequested={networkHistory()};onRssRequested={rssSettings()};onFootballRequested={footballSettings()};onPageRequested={pageMenu()};onPageSelected={index->pageIndex=index;dashboard.setPage(index);restartRotation(false);syncMini()}
         }
         camera = CameraSession(this) { controller.camera(it) }
         camera.onNotice={Toast.makeText(this,it,Toast.LENGTH_SHORT).show()};camera.onSnapshot={saveSnapshot(it)}
@@ -181,13 +181,13 @@ class MainActivity : Activity() {
         s.launch{while(isActive){runCatching{val next=withContext(Dispatchers.IO){energyStore.sample(settings.thermalProtection)};applyEnergy(next);refreshWater();checkWaterReminder()}.onFailure{HealthMonitor.record(this@MainActivity,"Energia e hidratação",it)};delay(15_000L)}}
         lastInput=android.os.SystemClock.elapsedRealtime();dayKey=LocalDate.now().toString();previewCacheAt=0L
         attachLocalServer();ensureLocalServer()
-        s.launch{while(isActive){delay(5_000L);runCatching{ensureLocalServer();refreshTasks();notesStore.deliverDue();syncReminder();checkMorningBrief();updateSaver();val today=LocalDate.now().toString();if(today!=dayKey){dayKey=today;applySettings()}}.onFailure{HealthMonitor.record(this@MainActivity,"Rotina",it)}}}
+        s.launch{while(isActive){delay(5_000L);runCatching{ensureLocalServer();refreshTasks();notesStore.deliverDue();syncReminder();checkMorningBrief();checkEveningBrief();updateSaver();val today=LocalDate.now().toString();if(today!=dayKey){dayKey=today;applySettings()}}.onFailure{HealthMonitor.record(this@MainActivity,"Rotina",it)}}}
         information.start()
-        s.launch{information.state.collect{value->dashboard.updateInformation(value)}}
+        s.launch{information.state.collect{value->runCatching{footballAlerts(lastFootball,value.football)}.onFailure{HealthMonitor.record(this@MainActivity,"Futebol",it)};lastFootball=value.football;dashboard.updateInformation(value)}}
         refreshProductivity()
         s.launch{while(isActive){runCatching{notesStore.deliverDue();refreshProductivity()}.onFailure{HealthMonitor.record(this@MainActivity,"Lembretes",it)};delay(30_000L)}}
         s.launch { controller.state.collect { state ->
-            runCatching{dashboard.render(state,settings);syncMini();syncReminder();checkMorningBrief()}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
+            runCatching{dashboard.render(state,settings);syncMini();syncReminder();checkMorningBrief();checkEveningBrief()}.onFailure{HealthMonitor.record(this@MainActivity,"Renderização",it)}
             runCatching{brightness(state.now)}.onFailure{HealthMonitor.record(this@MainActivity,"Energia",it)}
             runCatching{checkAlerts(state)}.onFailure{HealthMonitor.record(this@MainActivity,"Alertas",it)}
         } }
@@ -530,6 +530,7 @@ class MainActivity : Activity() {
         image.post{if(job==null && dialog.isShowing)fetch()}
     }
     private fun checkAlerts(s:DashboardState) {
+        rainSoonAlert(s)
         val temp=s.battery.temperatureC
         if(settings.thermalAlert && temp!=null && temp>=settings.thermalThreshold) {
             if(!prefs.getBoolean("thermal_notified",false)) {
@@ -587,6 +588,7 @@ class MainActivity : Activity() {
                     check("Barra de progresso da reunião","meeting_progress",true)
                     check("Mostrar agenda de amanhã","agenda_tomorrow",true)
                     check("Aviso de previsão de chuva forte","rain_alert",true)
+                    check("Aviso de chuva na próxima hora (radar, experimental)","nowcast_alert",true)
                     check("Qualidade do ar","show_air",true)
                     check("Índice UV","show_uv",true)
                     check("Nascer e pôr do sol","show_sun",true)
@@ -665,7 +667,7 @@ class MainActivity : Activity() {
             5 -> weeklyAgenda()
             6 -> taskMenu()
             7 -> form("Modo fim de semana"){check("Ativar no sábado e domingo","weekend_mode",false);DockModule.entries.filter{it!=DockModule.CLOCK}.forEach{check(it.title,"weekend_"+it.name,it in DockSettings().weekendModules)}}
-            9 -> AlertDialog.Builder(this).setTitle("Resumo matinal").setItems(arrayOf("Consultar agora","Configurar")){_,i->if(i==0)showMorningBrief()else form("Resumo matinal"){check("Mostrar no início do expediente","morning_brief",true);number("Duração (segundos)","brief_seconds",90,15,300)}}.setNegativeButton("Fechar",null).show()
+            9 -> AlertDialog.Builder(this).setTitle("Resumo matinal").setItems(arrayOf("Consultar agora","Configurar")){_,i->if(i==0)showMorningBrief()else form("Resumos"){check("Resumo no início do expediente","morning_brief",true);check("Resumo no fim do expediente","evening_brief",true);number("Duração (segundos)","brief_seconds",90,15,300)}}.setNegativeButton("Fechar",null).show()
             10 -> form("Gestos"){check("Deslizar horizontalmente entre painéis","swipe_pages",true)}
             8 -> form("Protetor de tela"){check("Ativar relógio em repouso","screen_saver",false);number("Inatividade (minutos)","saver_minutes",5,1,120)}
             4 -> form("Painéis visíveis"){check("Produtividade","panel_1",true);check("Rede","panel_2",true);check("Notícias e futebol","panel_3",true)}
@@ -753,12 +755,12 @@ class MainActivity : Activity() {
     }
 
     private fun infoMenu(){
-        AlertDialog.Builder(this).setTitle("Informações e rede").setItems(arrayOf("Internet e Wi-Fi","Histórico de quedas","Fontes RSS","Futebol","Filtro de notícias")){_,i->when(i){
+        AlertDialog.Builder(this).setTitle("Informações e rede").setItems(arrayOf("Internet e Wi-Fi","Histórico de quedas","Fontes RSS","Futebol","Filtro e notificações")){_,i->when(i){
             0 -> form("Internet e Wi-Fi"){check("Medir conectividade e resposta HTTPS","module_network",true);check("Exibir intensidade Wi-Fi","module_wifi",true)}
             1 -> networkHistory()
             2 -> rssSettings()
             3 -> footballSettings()
-            4 -> form("Filtro de notícias"){check("Ocultar notícias policiais e violentas","filter_news",true)}
+            4 -> form("Notícias e futebol"){check("Ocultar notícias policiais e violentas","filter_news",true);check("Notificações do Corinthians (início, gols e fim de jogo)","football_alerts",true)}
         }}.setNegativeButton("Fechar",null).show()
     }
     private fun networkHistory(){
@@ -961,6 +963,72 @@ class MainActivity : Activity() {
     }
 
     private fun dismissBrief(){briefJob?.cancel();briefJob=null;morningOverlay?.let{root.removeView(it)};morningOverlay=null}
+    // ===== 3.17: modo reunião, notificações do Corinthians e resumo de fim de expediente =====
+    private var lastFootball:com.deskdock.app.data.FootballInfo?=null
+    /** Reunião em andamento na agenda do dia (dados válidos de hoje). */
+    private fun inMeeting():Boolean{
+        val st=controller.state.value
+        return settings.agenda && st.agendaDate==LocalDate.now().toString() && st.calendar.error==null && Agenda.active(st.events,System.currentTimeMillis()).isNotEmpty()
+    }
+    private fun goals(score:String?)=score?.split("×")?.sumOf{it.trim().toIntOrNull() ?: 0} ?: 0
+    private fun footballAlerts(old:com.deskdock.app.data.FootballInfo?,new:com.deskdock.app.data.FootballInfo?){
+        if(old==null || new==null || !settings.football || !settings.footballAlerts || HealthMonitor.safeMode(this))return
+        val quiet=inMeeting()
+        fun abbr(name:String,a:String)=a.ifBlank{name.take(3)}.uppercase(java.util.Locale("pt","BR"))
+        fun line(m:com.deskdock.app.data.FootballMatch)=abbr(m.home,m.homeAbbr)+" "+(m.score ?: "0 × 0")+" "+abbr(m.away,m.awayAbbr)
+        val o=old.live;val n=new.live
+        when{
+            n!=null && (o==null || o.id!=n.id) -> DockAutomation.notify(this,80,"Começou · "+n.competition,n.home+" × "+n.away,!quiet)
+            n!=null && o!=null && goals(n.score)>goals(o.score) -> DockAutomation.notify(this,80,"Gol · "+line(n),listOf(n.clock,n.competition).filter{it.isNotBlank()}.joinToString(" · "),!quiet)
+            n==null && o!=null -> new.matches.firstOrNull{it.id==o.id && it.status=="FINISHED"}?.let{DockAutomation.notify(this,80,"Fim de jogo · "+it.competition,line(it),!quiet)}
+        }
+    }
+    private fun rainSoonAlert(s:DashboardState){
+        val r=s.rainSoon
+        if(!settings.weather || !settings.nowcastAlert || r==null || r.error!=null)return
+        if(r.minutes==null){if(prefs.contains("nowcast_episode"))prefs.edit().remove("nowcast_episode").apply();return}
+        if(prefs.getLong("nowcast_episode",0L)!=0L)return
+        prefs.edit().putLong("nowcast_episode",r.checkedAt).apply()
+        val place=if(s.location.startsWith("Pirituba"))"Pirituba" else "sua região"
+        DockAutomation.notify(this,81,if(r.minutes<=5)"Chuva chegando · "+place else "Chuva em ~"+r.minutes+" min · "+place,
+            "Previsão experimental do radar (LibreWXR)"+(r.intensity?.let{", intensidade aproximada $it"} ?: "")+". Não é alerta oficial.",!inMeeting())
+    }
+    private fun checkEveningBrief(){
+        if(!settings.eveningBrief || settings.start>=settings.end || HealthMonitor.safeMode(this) || !hasWindowFocus() || sheet!=null || camera.isOpen() || mosaic!=null || radarDialog!=null || alertOverlay!=null || morningOverlay!=null)return
+        val now=ZonedDateTime.now()
+        val end=now.toLocalDate().atTime(settings.end,0).atZone(now.zone)
+        if(now.isBefore(end) || now.isAfter(end.plusHours(2)))return
+        if(!WorkSchedule.allowed(now.toLocalDate(),settings.weekendsOff,settings.holidaysOff,settings.spHolidays))return
+        val key=now.toLocalDate().toString()
+        if(prefs.getString("evening_day","")==key || inMeeting())return
+        prefs.edit().putString("evening_day",key).apply();showEveningBrief()
+    }
+    private fun showBrief(){
+        val now=ZonedDateTime.now()
+        if(settings.start<settings.end && now.hour>=settings.end)showEveningBrief() else showMorningBrief()
+    }
+    private fun showEveningBrief(){
+        if(alertOverlay!=null)return
+        dismissBrief();hideSaver();stopMini()
+        val state=controller.state.value;val now=ZonedDateTime.now();val today=now.toLocalDate();val tomorrow=today.plusDays(1)
+        val fmt=DateTimeFormatter.ofPattern("HH:mm")
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        fun section(t:String,lines:String){content.addView(TextView(this).apply{text=t;textSize=14f;setTextColor(Color.rgb(148,180,220));setPadding(0,8,0,3)});content.addView(TextView(this).apply{text=lines;textSize=18f;setTextColor(Color.WHITE)})}
+        val events=state.tomorrowEvents.sortedWith(compareBy<CalendarEvent>{if(it.allDay)0 else 1}.thenBy{it.startMillis})
+        section("AMANHÃ · "+tomorrow.format(DateTimeFormatter.ofPattern("EEEE, dd/MM",java.util.Locale("pt","BR"))),
+            if(state.agendaDate!=today.toString() || state.calendar.error!=null)"Agenda não atualizada" else events.take(6).joinToString("\n"){e->(if(e.allDay)"Dia todo" else Instant.ofEpochMilli(e.startMillis).atZone(now.zone).format(fmt))+" · "+e.title}.ifBlank{"Sem compromissos"})
+        val pending=TaskStore.ordered(taskStore.load()).filter{!it.done}
+        val overdue=pending.count{it.due.isNotBlank() && it.due<today.toString()}
+        section("TAREFAS PENDENTES",if(pending.isEmpty())"Nenhuma" else pending.size.toString()+" pendentes · "+overdue+" atrasadas\n"+pending.take(4).joinToString("\n"){"• "+it.title})
+        val start=tomorrow.atStartOfDay(now.zone).toInstant().toEpochMilli();val endMs=tomorrow.plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()
+        section("LEMBRETES DE AMANHÃ",notesStore.load().filter{!it.notified && it.due in start until endMs}.take(5).joinToString("\n"){Instant.ofEpochMilli(it.due).atZone(now.zone).format(fmt)+" · "+it.text}.ifBlank{"Nenhum programado"})
+        val day=state.weather?.nextDays?.firstOrNull()
+        section("CLIMA AMANHÃ",if(day==null)"Previsão indisponível" else "Mín. "+(day.minC ?: "—")+"° · Máx. "+(day.maxC ?: "—")+"° · Chuva "+(day.rainChance?.let{"$it%"} ?: "—"))
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(12,4,12,4)}
+        body.addView(ScrollView(this).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f));body.addView(overlayButton("Voltar ao painel"){dismissBrief();syncMini()})
+        val v=overlay("FIM DO EXPEDIENTE",today.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),body);morningOverlay=v;root.addView(v,FrameLayout.LayoutParams(-1,-1))
+        briefJob=uiScope?.launch{delay(settings.briefSeconds*1000L);dismissBrief();syncMini()}
+    }
     private fun checkMorningBrief(){
         if(!settings.morningBrief || HealthMonitor.safeMode(this) || !hasWindowFocus() || camera.isOpen() || mosaic!=null || radarDialog!=null || alertOverlay!=null || morningOverlay!=null)return
         val now=ZonedDateTime.now()
